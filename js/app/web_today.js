@@ -129,7 +129,7 @@
       const open = k === "delivery" ? `data-action="editRecord" data-id="${esc(r.clientRecordId)}" tabindex="0"` : "";
       return `<tr class="${k === "delivery" ? "w-pick" : "w-event"}" ${open}>
         <td class="n num">${esc(r.arrivalTime)}</td>
-        <td>${r.emergency ? `${W.pill("Emergency", "warn")} ` : ""}${what}<span class="w-sub2">${sub}${r.synced ? "" : " · waiting to upload"}</span></td>
+        <td>${W.tags(r)}${what}<span class="w-sub2">${sub}${r.synced ? "" : " · waiting to upload"}</span></td>
         <td class="n num">${amount}<span class="w-ph w-sub2">${after != null ? `${fmtN(Math.floor(after))} kg left` : ""}</span></td>
         <td class="n num w-dt">${after != null ? `${fmtN(Math.floor(after))} kg` : '<span class="w-dash">—</span>'}</td></tr>`;
     };

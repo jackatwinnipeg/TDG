@@ -174,5 +174,7 @@
       `<section class="w-panel ${cls}" style="grid-column: span ${span}" aria-labelledby="${id}">
         <header><div class="w-h"><h2 id="${id}">${h2}</h2>${meta ? `<span class="w-meta num">${meta}</span>` : ""}</div>${tools}</header>${body}</section>`,
     pill: (text, kind = "") => `<span class="w-pill ${kind}">${esc(text)}</span>`,
+    // A delivery's Call-in and Emergency pills, each followed by a space.
+    tags: (r) => `${r.callIn ? `<span class="w-pill callin">${icon("callin", 12)} Call-in</span> ` : ""}${r.emergency ? `${App.web$.pill("Emergency", "warn")} ` : ""}`,
   };
 })();

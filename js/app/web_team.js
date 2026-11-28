@@ -115,7 +115,7 @@
     const owner = ownerKey(x.p.id);
     return `
       <div class="w-detail"><div><h2>${esc(x.name)}${x.you ? " (you)" : ""} · ${weekday(day)} ${day}</h2><p class="w-sub num">${x.truck ? `Truck ${esc(x.truck)} · ` : ""}${x.done} of ${x.stops.length} delivered · ${RT().fmtKm(L.m)} km · ${RT().fmtDur(L.s)} driving</p></div>
-        <div class="w-actions"><button class="btn btn-outline" data-action="emergency" data-owner="${esc(owner)}">${icon("siren", 16)} Emergency call</button><button class="btn btn-outline" data-action="replan" data-owner="${esc(owner)}">${icon("update", 16)} Re-plan</button>${x.you ? "" : `<button class="btn btn-outline" data-action="openTeam" data-id="${esc(x.p.id)}">Change order or day</button>`}</div></div>
+        <div class="w-actions"><button class="btn btn-outline" data-action="emergency" data-owner="${esc(owner)}">${icon("callin", 16)} Call-In Delivery</button><button class="btn btn-outline" data-action="replan" data-owner="${esc(owner)}">${icon("update", 16)} Re-plan</button>${x.you ? "" : `<button class="btn btn-outline" data-action="openTeam" data-id="${esc(x.p.id)}">Change order or day</button>`}</div></div>
       <div class="w-grid">
         ${W.panel("wTsH", "Stops", `${pend.length} to go`, `
           ${pend.length ? `<div class="w-toolbar"><button class="w-check" data-action="webTeamTickAll" data-owner="${esc(x.p.id)}" aria-pressed="${all}" aria-label="Tick every stop to go">${icon("check", 14)}</button>
@@ -151,7 +151,7 @@
           : `<div class="w-answer num">—<small>kg</small></div><p class="w-note">No TDG balance for today.</p>`, { span: 7 })}
         ${W.panel("wTdH", "Deliveries", `${x.dels.length} · ${fmtN(x.lbs)} lbs`, recs.length ? recs.map((r) => {
           const k = App.webKindOf(r);
-          return `<div class="w-line"><span class="num w-time">${esc(r.arrivalTime)}</span><span class="w-what">${r.emergency ? `${W.pill("Emergency", "warn")} ` : ""}${k === "reload" ? `Reload${r.accountName ? ` at ${esc(r.accountName)}` : ""}` : k === "adjust" ? "TDG adjustment" : esc(r.accountName)}<small>${esc([r.accountAddress, r.accountNumber].filter(Boolean).join(" · "))}</small></span><span class="num">${k === "reload" ? `+${fmtN(V().getReloadAmountKg(r))} kg` : k === "adjust" ? `${fmtN(V().getAdjustmentAmountLbs(r))} lbs` : `${fmtN(r.deliveredVolume)} lbs`}</span></div>`;
+          return `<div class="w-line"><span class="num w-time">${esc(r.arrivalTime)}</span><span class="w-what">${W.tags(r)}${k === "reload" ? `Reload${r.accountName ? ` at ${esc(r.accountName)}` : ""}` : k === "adjust" ? "TDG adjustment" : esc(r.accountName)}<small>${esc([r.accountAddress, r.accountNumber].filter(Boolean).join(" · "))}</small></span><span class="num">${k === "reload" ? `+${fmtN(V().getReloadAmountKg(r))} kg` : k === "adjust" ? `${fmtN(V().getAdjustmentAmountLbs(r))} lbs` : `${fmtN(r.deliveredVolume)} lbs`}</span></div>`;
         }).join("") : '<p class="w-note">No deliveries yet.</p>', { span: 5 })}
       </div>`;
   }

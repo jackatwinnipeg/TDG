@@ -102,7 +102,7 @@
       <section class="card" aria-label="Today's deliveries">
         <div class="card-h"><h2>Today's deliveries</h2><span class="muted small">${recs.length} · ${fmtN(recs.reduce((a, r) => a + (Number(r.deliveredVolume) || 0), 0))} lbs${emg ? ` · <b class="emg-count">${emg} emergency</b>` : ""}</span></div>
         ${recs.length ? recs.map((r) => `<div class="mini-row"><span class="num" style="width:44px;font-weight:700">${esc(r.arrivalTime)}</span>
-          <span class="grow" style="min-width:0"><span class="ellipsis" style="display:block">${r.emergency ? `<span class="chip emg sm">${icon("siren", 11)} EMERGENCY</span> ` : ""}${esc(r.accountName)}</span><span class="small muted">${esc([r.accountAddress, r.accountCity].filter(Boolean).join(", "))}</span></span>
+          <span class="grow" style="min-width:0"><span class="ellipsis" style="display:block">${App.recTitle(r)}</span><span class="small muted">${esc([r.accountAddress, r.accountCity].filter(Boolean).join(", "))}</span></span>
           <span class="num" style="font-weight:700">${fmtN(r.deliveredVolume)} lbs</span></div>`).join("") : `<p class="muted small" style="margin:0">No deliveries yet.</p>`}
         ${recs.length ? `<button class="btn btn-sm btn-outline block" style="margin-top:10px" data-action="openDay" data-date="${esc(v.date)}" data-from="today">${icon("file", 16)} Today's report</button>` : ""}
       </section>`;

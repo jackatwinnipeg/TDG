@@ -61,7 +61,7 @@
       if (f.acc && !recs.some((r) => String(r.accountNumber).includes(f.acc.trim()))) return false;
       if (f.city && !recs.some((r) => String(r.accountCity).toLowerCase().includes(f.city.trim().toLowerCase()))) return false;
       if (f.route !== "All" && !recs.some((r) => String(r.accountRoute).toUpperCase() === f.route)) return false;
-      if (kw && !recs.some((r) => [r.emergency ? "emergency" : "", r.accountName, r.accountAddress, r.accountCity, r.notes].join(" ").toLowerCase().includes(kw))) return false;
+      if (kw && !recs.some((r) => [r.emergency ? "emergency" : "", r.callIn ? "call-in" : "", r.accountName, r.accountAddress, r.accountCity, r.notes].join(" ").toLowerCase().includes(kw))) return false;
       return true;
     });
   }
@@ -111,7 +111,7 @@
             <div class="rec-chips">
               ${d.vehicles.map((v) => `<span class="chip brand">${esc(v)}</span>`).join("")}
               ${d.cycle ? `<span class="chip">Cycle ${esc(d.cycle)}</span>` : ""}
-              ${d.deliveries.some((r) => r.emergency) ? `<span class="chip emg sm">${icon("siren", 11)} EMERGENCY</span>` : ""}
+              ${App.recTags({ callIn: d.deliveries.some((r) => r.callIn), emergency: d.deliveries.some((r) => r.emergency) })}
             </div>
             <div class="rec-sub num" style="margin-top:8px">${plural(d.deliveries.length, "delivery", "deliveries")} · ${fmtN(d.lbs)} lbs${d.shift.start ? ` · Shift ${esc(d.shift.start)}–${esc(d.shift.end || "…")}` : ""}</div>
           </div>
@@ -259,7 +259,7 @@
           const recs = d.records.filter((r) => normVeh(r.vehicleNo) === x.v && !V().isNonDeliveryEvent(r)).sort((a, b) => String(a.arrivalTime).localeCompare(String(b.arrivalTime)));
           const lbs = recs.reduce((a, r) => a + (Number(r.deliveredVolume) || 0), 0);
           return `<div class="group-h"><span class="chip brand">${esc(x.v)}</span><span class="small muted num">${recs.length} · ${fmtN(lbs)} lbs</span></div>
-            ${recs.length ? recs.map((r) => `<div class="mini-row"><span class="num" style="width:44px;font-weight:700">${esc(r.arrivalTime)}</span><span class="grow ellipsis">${r.emergency ? `<span class="chip emg sm">${icon("siren", 11)} EMERGENCY</span> ` : ""}${esc(r.accountName)}</span><span class="num" style="font-weight:700">${fmtN(r.deliveredVolume)} lbs</span></div>`).join("") : `<p class="muted small">No deliveries.</p>`}
+            ${recs.length ? recs.map((r) => `<div class="mini-row"><span class="num" style="width:44px;font-weight:700">${esc(r.arrivalTime)}</span><span class="grow ellipsis">${App.recTitle(r)}</span><span class="num" style="font-weight:700">${fmtN(r.deliveredVolume)} lbs</span></div>`).join("") : `<p class="muted small">No deliveries.</p>`}
             <div style="height:8px"></div>`;
         }).join("")}
       </section>

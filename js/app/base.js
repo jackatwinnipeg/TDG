@@ -5,7 +5,7 @@
   "use strict";
   const App = (window.TDG_APP = window.TDG_APP || {});
 
-  App.VERSION = "1.1.6";
+  App.VERSION = "1.1.7";
   // Where the app looks for a newer APK (android.json beside it, ANDROID_APP_PROPOSAL.md 3.7).
   // Set in js/supabaseConfig.js (test builds for the local server write their own); empty: no check.
   App.UPDATE_URL = window.TDG_UPDATE_URL || "";
@@ -99,6 +99,7 @@
     nav: '<path d="M3 11 21 3l-8 18-2-8z"/>',
     upload: '<path d="M12 20V9"/><path d="m7 14 5-5 5 5"/><path d="M5 4h14"/>',
     siren: '<path d="M7 18v-6a5 5 0 0 1 10 0v6"/><path d="M5 18h14v3H5z"/><path d="M12 2v2M4.2 5.2l1.4 1.4M19.8 5.2l-1.4 1.4"/>',
+    callin: '<path d="M16 2v6h6M23 1l-7 7"/><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6 19.8 19.8 0 0 1-3.1-8.7A2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/>',
     edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
     trash: '<path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/>',
     up: '<path d="m6 14 6-6 6 6"/>',
@@ -114,8 +115,19 @@
   const icon = (name, size = 22) =>
     `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
 
+  // A delivery's CALL-IN (from a Call-In Delivery stop) and EMERGENCY (Emergency Charge) chips.
+  const recTags = (r, size = "sm") => [
+    r.callIn ? `<span class="chip callin ${size}">${icon("callin", size === "sm" ? 11 : 13)} CALL-IN</span>` : "",
+    r.emergency ? `<span class="chip emg ${size === "sm" ? "sm" : ""}">${icon("siren", size === "sm" ? 11 : 13)} EMERGENCY</span>` : "",
+  ].filter(Boolean).join(" ");
+  // The chips, then the customer's name; with both chips the name goes on its own line so it is not cut off.
+  const recTitle = (r) => {
+    const t = recTags(r);
+    return r.callIn && r.emergency ? `<span class="tags2">${t}</span><span class="ellipsis" style="display:block">${esc(r.accountName)}</span>` : `${t ? `${t} ` : ""}${esc(r.accountName)}`;
+  };
+
   Object.assign(App, {
     $, esc, fmtN, localDate, nowHHMM, nowIso, parseLocalDate, addDays, weekday, lbsToKg, kgToLbs,
-    normVeh, initials, uuid, numVal, store, device, icon,
+    normVeh, initials, uuid, numVal, store, device, icon, recTags, recTitle,
   });
 })();

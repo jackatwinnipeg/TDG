@@ -1,5 +1,5 @@
 /* Route (ROUTE_PROPOSAL.md): the driver's planned stops for the week, Today's Route, the Route
- * tab, stop actions, ticks from deliveries, Emergency Call, Delete Route, Re-plan and Off-Duty carry-over.
+ * tab, stop actions, ticks from deliveries, Call-In Delivery, Delete Route, Re-plan and Off-Duty carry-over.
  * Route is optional (decision 29): without a route nothing here shows on the Today screen.
  * Plans and stops live in tdg_route_plans / tdg_route_stops; changes go through the upload
  * queue (route.save, route.tick) so the driver's own route also changes without a connection.
@@ -288,19 +288,24 @@
   }
 
   /* ---------------- ticks from deliveries (3.4, decision 30) ---------------- */
-  // Called after a delivery is saved: the stop it was started from, or this week's pending stop
-  // for the same customer (today's first). Returns a line for the result dialog.
-  function afterDelivery(rec, stopId = null) {
+  // The stop a delivery is for: the one it was started from, or this week's pending stop for the
+  // same customer (today's first).
+  function stopFor(acc, stopId) {
     const plan = R().plan;
-    if (!plan || !App.canRecord()) return "";
-    const day = today();
+    if (!plan || !App.canRecord()) return null;
     let s = stopId ? plan.stops.find((x) => x.id === stopId && x.status === "pending") : null;
-    if (!s && rec.accountNumber) {
-      const k = P().normAcc(rec.accountNumber);
+    if (!s && acc) {
+      const k = P().normAcc(acc);
       const hits = plan.stops.filter((x) => x.status === "pending" && x.acc && P().normAcc(x.acc) === k);
-      s = hits.find((x) => x.date === day) || hits[0] || null;
+      s = hits.find((x) => x.date === today()) || hits[0] || null;
     }
+    return s;
+  }
+  // Called after a delivery is saved: ticks its stop. Returns a line for the result dialog.
+  function afterDelivery(rec, stopId = null) {
+    const plan = R().plan, s = stopFor(rec.accountNumber, stopId);
     if (!s) return "";
+    const day = today();
     // Nothing delivered: the stop goes to the end of the day for a later visit.
     if (!(Number(rec.deliveredVolume) > 0)) {
       s.visits = [...(s.visits || []), { t: rec.arrivalTime, note: rec.notes || "" }];
@@ -317,11 +322,8 @@
     queueTick(s, { status: "done", done_at: s.doneAt, done_record: s.doneRecord, plan_date: s.date, seq: s.seq, deliver_next: false });
     return from !== day ? `Route stop ticked. It was planned for ${dayLabel(from)} and is taken off that day.` : "Route stop ticked.";
   }
-  // Add Delivery turns Emergency Charge on for a customer who is a pending Emergency Call stop today.
-  function isPendingEmergency(acc) {
-    const k = P().normAcc(acc);
-    return !!k && pendingOn(R().plan, today()).some((s) => s.src === "emergency" && P().normAcc(s.acc) === k);
-  }
+  // A delivery for a Call-In Delivery stop is marked Call-in; Emergency Charge stays the driver's choice (decision 65).
+  const isCallIn = (acc, stopId) => stopFor(acc, stopId)?.src === "emergency";
 
   /* ---------------- map: the stops on OpenStreetMap streets (Leaflet, owner's decision 2026-10-28) ---------------- */
   // Screens are HTML strings (App.render), so routeMap leaves an empty box and the map is made as
@@ -402,7 +404,7 @@
 
   /* ---------------- Today's Route card (decision 11) ---------------- */
   const srcChips = (s) => [
-    s.src === "emergency" ? `<span class="chip bad">Emergency</span>` : "",
+    s.src === "emergency" ? `<span class="chip callin">${icon("callin", 12)} Call-in</span>` : "",
     s.carried ? `<span class="chip warn">Carried over</span>` : "",
     s.next && s.status === "pending" ? `<span class="chip brand">Deliver next</span>` : "",
     s.waitReplan ? `<span class="chip warn">Re-plan when online</span>` : "",
@@ -495,7 +497,7 @@
           <h2 style="margin:0 0 6px;font-size:18px">No route this week</h2>
           <p class="muted" style="margin:0 0 16px">Upload this week's delivery list. The app plans the Z02 (local) and Z01 (long distance) customers into daily routes. Route is optional: without it, check in and use Add Delivery as before.</p>
           <button class="btn btn-primary block lg" data-action="startUpload">${icon("upload", 20)} Upload List</button>
-          <button class="btn btn-outline block" style="margin-top:10px" data-action="emergency">${icon("siren", 18)} Emergency Call</button>
+          <button class="btn btn-outline block" style="margin-top:10px" data-action="emergency">${icon("callin", 18)} Call-In Delivery</button>
         </section>`;
     }
     if (!r.day || !plan.dates.includes(r.day)) r.day = plan.dates.includes(day) ? day : plan.dates.find((d) => d >= day) || plan.dates[plan.dates.length - 1];
@@ -503,7 +505,7 @@
     return `${top}${dayChips(plan, d, "me")}${routeSum(plan, d)}
       ${r.mode === "map" ? routeMap(plan, [d], "me") : stopList(plan, d, "me")}
       <div class="grid2" style="margin-top:14px">
-        <button class="btn btn-outline" data-action="emergency">${icon("siren", 18)} Emergency</button>
+        <button class="btn btn-outline" data-action="emergency">${icon("callin", 18)} Call-In Delivery</button>
         <button class="btn btn-outline" data-action="startUpload">${icon("upload", 18)} Upload List</button>
         <button class="btn btn-outline" data-action="replan" data-owner="me">${icon("update", 18)} Re-plan</button>
         ${canChangeDay(plan, d) ? changeDayBtn(d, "me") : ""}
@@ -565,7 +567,7 @@
     if (!s) return;
     App.closeSheet(false);
     const c = findCustomer(s.acc);
-    App.flows.openAdd({ acc: c?.accountNumber || s.acc, name: s.name, addr: s.addr, city: s.city, route: c?.route || P().routeOf(s.rte) || "Z02", emergency: s.src === "emergency", stopId: s.id });
+    App.flows.openAdd({ acc: c?.accountNumber || s.acc, name: s.name, addr: s.addr, city: s.city, route: c?.route || P().routeOf(s.rte) || "Z02", stopId: s.id });
   }
 
   // Move to another day of the week: where it adds the least driving on that day.
@@ -615,7 +617,7 @@
   }
 
   /* ---------------- Change day (ROUTE_SWAP_PROPOSAL.md) ---------------- */
-  // A whole day's route to another day. Undelivered stops go; delivered ones and Emergency Call stops
+  // A whole day's route to another day. Undelivered stops go; delivered ones and Call-In Delivery stops
   // (dispatch asked for that day) stay.
   const movable = (plan, date) => pendingOn(plan, date).filter((s) => s.src !== "emergency");
   const canChangeDay = (plan, date) => date >= today() && movable(plan, date).length > 0;
@@ -942,11 +944,11 @@
   document.addEventListener("contextmenu", (e) => { if (drag) e.preventDefault(); });
   document.addEventListener("click", (e) => { if (swallow) { swallow = false; e.stopPropagation(); e.preventDefault(); } }, true);
 
-  /* ---------------- Emergency Call (3.5, decisions 7, 17, 18, 26, 61) ---------------- */
+  /* ---------------- Call-In Delivery, formerly Emergency Call (3.5, decisions 7, 17, 18, 26, 61, 64) ---------------- */
   function openEmergency(owner = "me") {
     const own = owner === "me";
     App.openSheet({
-      title: own ? "Emergency Call" : `Emergency Call · ${esc(App.routeTeam.nameOf(owner))}`,
+      title: own ? "Call-In Delivery" : `Call-In Delivery · ${esc(App.routeTeam.nameOf(owner))}`,
       tall: true,
       body: `<div class="note-box">Find the customer, or type the address from the dispatcher. It is added to ${own ? "today's route" : `${esc(App.routeTeam.nameOf(owner))}'s route for today`}.</div>
         <label class="label" for="emSearch">Find customer</label>
@@ -1051,7 +1053,7 @@
       await ensureCosts([pos, plan.start, plan.end, ...dayStops(plan, day)]); // estimates when the service is busy
       placeStop(plan, s, pos);
       const n = dayStops(plan, day).indexOf(s) + 1;
-      return commit([plan], { title: "Emergency stop added", detail: `${s.name} is stop ${n} of today's route${next ? " (deliver next)" : ""}. ${created ? "A route for today was created." : "The other stops keep their order."}` });
+      return commit([plan], { title: "Call-in stop added", detail: `${s.name} is stop ${n} of today's route${next ? " (deliver next)" : ""}. ${created ? "A route for today was created." : "The other stops keep their order."}` });
     }
     // The map service did not answer for the address: the stop is added now without a position (first
     // for Deliver next, else last) and put in its place once the service answers (replanWaiting).
@@ -1059,7 +1061,7 @@
       s.waitReplan = true;
       placeStop(plan, s, pos);
       const n = dayStops(plan, day).indexOf(s) + 1;
-      return commit([plan], { title: "Emergency stop added", detail: `${s.name} is stop ${n} of today's route. The map service is not answering, so its address has no position yet; the stop is moved to where it adds the least driving when the service answers again.` });
+      return commit([plan], { title: "Call-in stop added", detail: `${s.name} is stop ${n} of today's route. The map service is not answering, so its address has no position yet; the stop is moved to where it adds the least driving when the service answers again.` });
     }
     // No connection: at the end of today's stops for now, ordered when the connection is back.
     s.waitReplan = true;
@@ -1070,7 +1072,7 @@
     App.showResult(false, "Saved on this phone", "No internet connection.", "The stop was added at the end of today's route. It is moved to where it adds the least driving when the connection is back.");
   }
   // Back online: stops added without a connection get their place.
-  // Also after an emergency stop was added while the map service was not answering (tried again at
+  // Also after a call-in stop was added while the map service was not answering (tried again at
   // start-up, when the connection comes back and when the Route tab is opened).
   let waiting = false;
   async function replanWaiting() {
@@ -1085,7 +1087,7 @@
       for (const s of plan.stops.filter((x) => x.waitReplan && x.status === "pending" && x.date === day)) placeStop(plan, s, curPos(plan, day));
       plan.stops.forEach((s) => { s.waitReplan = false; });
       await commit([plan]);
-      App.snackbar("The emergency stop was put in today's route.");
+      App.snackbar("The call-in stop was put in today's route.");
     } finally { waiting = false; }
   }
   window.addEventListener("online", () => { if (App.S && App.canRecord()) setTimeout(replanWaiting, 1500); });
@@ -1198,7 +1200,7 @@
   App.route = {
     R, today, mondayOf, nextWorkday, isFriday, dayLabel, newPlan, mkStop, planRow, stopRow, fromRows, dayStops, pendingOn, activeStops,
     assign, renumber, ensureDate, dayColor, curPos, costTable, ensureCosts, locateCustomers, geocodeText, findCustomer, routeFn,
-    load, refresh, persist, commit, uploaded, afterDelivery, untick, isPendingEmergency, todayCard, offDutyLine, offDuty, planDates,
+    load, refresh, persist, commit, uploaded, afterDelivery, untick, isCallIn, todayCard, offDutyLine, offDuty, planDates,
     reorderToday, insertCheapest, placeStop, planning, ESTIMATED, serviceDown, deleteBtn, dragOn, dropAttrs, dragAttrs, routeMap, stopList, dayChips, routeSum, planningInfo, legs, fmtKm, fmtDur, srcChips, planFor, canEditOthers, reason, replanWaiting,
     noticeHtml, canChangeDay, changeDayBtn, confirmReplan,
   };

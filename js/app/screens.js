@@ -139,7 +139,7 @@
         ${recent.length ? recent.map((r) => `
           <div class="mini-row">
             <span class="num" style="width:44px;font-weight:700">${esc(r.arrivalTime)}</span>
-            <span class="grow ellipsis">${r.emergency ? `<span class="chip emg sm">${icon("siren", 11)} EMERGENCY</span> ` : ""}${esc(r.accountName)}</span>
+            <span class="grow ellipsis">${App.recTitle(r)}</span>
             <span class="num" style="font-weight:700">${fmtN(r.deliveredVolume)} lbs</span>
           </div>`).join("") : `<p class="muted small" style="margin:0">No deliveries yet.</p>`}
         ${todays.length > 3 ? `<button class="btn btn-sm btn-outline block" style="margin-top:10px" data-action="tab" data-screen="deliveries">See all ${todays.length}</button>` : ""}
@@ -152,7 +152,7 @@
       <button class="rowbtn ${r.emergency ? "emg" : ""}" data-action="editRecord" data-id="${esc(r.clientRecordId)}">
         <div class="time-col">${esc(r.arrivalTime)}</div>
         <div class="grow">
-          ${r.emergency ? `<span class="chip emg">${icon("siren", 13)} EMERGENCY</span>` : ""}
+          ${App.recTags(r, "lg")}
           <div class="rec-name">${esc(r.accountName)}</div>
           <div class="rec-sub">${esc([r.accountAddress, r.accountCity].filter(Boolean).join(", "))}</div>
           <div class="rec-chips">
@@ -171,7 +171,7 @@
     const S = App.S;
     const q = S.dQuery.trim().toLowerCase();
     return App.day.deliveries().filter((r) => (S.dFilter === "all" || r.vehicleNo === S.dFilter) &&
-      (!q || [r.emergency ? "emergency" : "", r.accountName, r.accountAddress, r.accountCity, r.accountNumber, r.accountRoute, r.notes].join(" ").toLowerCase().includes(q))).reverse();
+      (!q || [r.emergency ? "emergency" : "", r.callIn ? "call-in" : "", r.accountName, r.accountAddress, r.accountCity, r.accountNumber, r.accountRoute, r.notes].join(" ").toLowerCase().includes(q))).reverse();
   }
   function renderDeliveryList() {
     const list = filteredRecords();

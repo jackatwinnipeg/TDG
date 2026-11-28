@@ -6,6 +6,7 @@
   const App = window.TDG_APP;
   if (!App.web) return;
   const { esc, fmtN, icon, weekday } = App;
+  const callIns = (d) => d.deliveries.filter((r) => r.callIn).length;
   const W = App.web$;
   const H = () => App.history;
   const plural = (n, one, many) => `${fmtN(n)} ${n === 1 ? one : many}`;
@@ -34,7 +35,7 @@
           <tbody>${days.map((d) => `
             <tr class="w-pick" data-action="webDay" data-date="${d.date}" tabindex="0" aria-selected="${d === sel}">
               <td class="w-ck"><button class="w-check" data-action="toggleDay" data-date="${d.date}" aria-pressed="${h.selected.has(d.date)}" aria-label="Select ${weekday(d.date)} ${d.date}">${icon("check", 14)}</button></td>
-              <td class="num">${weekday(d.date)} ${d.date}${d.deliveries.some((r) => r.emergency) ? ` ${W.pill(`${d.deliveries.filter((r) => r.emergency).length} emergency`, "warn")}` : ""}<span class="w-ph w-sub2">${esc(d.vehicles.join(" / "))}${d.shift.start ? ` · ${esc(d.shift.start)}–${esc(d.shift.end || "…")}` : ""}</span></td>
+              <td class="num">${weekday(d.date)} ${d.date}${callIns(d) ? ` <span class="w-pill callin">${icon("callin", 12)} ${callIns(d)} call-in</span>` : ""}${d.deliveries.some((r) => r.emergency) ? ` ${W.pill(`${d.deliveries.filter((r) => r.emergency).length} emergency`, "warn")}` : ""}<span class="w-ph w-sub2">${esc(d.vehicles.join(" / "))}${d.shift.start ? ` · ${esc(d.shift.start)}–${esc(d.shift.end || "…")}` : ""}</span></td>
               <td class="w-dt num">${esc(d.vehicles.join(" / "))}</td>
               <td class="w-dt num" style="white-space:nowrap">${d.shift.start ? `${esc(d.shift.start)}–${esc(d.shift.end || "…")}` : '<span class="w-dash">—</span>'}</td>
               <td class="n num">${d.deliveries.length}</td><td class="n num">${fmtN(d.lbs)} lbs</td></tr>`).join("")}
@@ -55,7 +56,7 @@
       <dl class="w-kv w-kv3">${kpi("Deliveries", d.deliveries.length)}${kpi("Delivered", fmtN(d.lbs), "lbs")}${kpi("Week cycle", d.cycle || "—")}</dl>
       ${recs.map((r) => {
         const reload = V.getReloadAmountKg(r), adj = V.getAdjustmentAmountLbs(r);
-        return `<div class="w-line"><span class="num w-time">${esc(r.arrivalTime)}</span><span class="w-what">${r.emergency ? `${W.pill("Emergency", "warn")} ` : ""}${reload ? `Reload${r.accountName ? ` at ${esc(r.accountName)}` : ""}` : adj ? "TDG adjustment" : esc(r.accountName)}<small>${esc([r.accountNumber, r.accountAddress, r.accountCity].filter(Boolean).join(" · "))}</small></span><span class="num">${reload ? `+${fmtN(reload)} kg` : adj ? `${fmtN(adj)} lbs` : `${fmtN(r.deliveredVolume)} lbs`}</span></div>`;
+        return `<div class="w-line"><span class="num w-time">${esc(r.arrivalTime)}</span><span class="w-what">${W.tags(r)}${reload ? `Reload${r.accountName ? ` at ${esc(r.accountName)}` : ""}` : adj ? "TDG adjustment" : esc(r.accountName)}<small>${esc([r.accountNumber, r.accountAddress, r.accountCity].filter(Boolean).join(" · "))}</small></span><span class="num">${reload ? `+${fmtN(reload)} kg` : adj ? `${fmtN(adj)} lbs` : `${fmtN(r.deliveredVolume)} lbs`}</span></div>`;
       }).join("")}
       <div class="w-foot w-actions-row"><button class="btn btn-outline" data-action="openDay" data-date="${d.date}" data-from="history">${icon("file", 16)} TDG report</button>
         <button class="btn btn-outline" data-action="fillLogSearch">${icon("file", 16)} Fill Log</button>

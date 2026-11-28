@@ -14,7 +14,7 @@
     const top = RT().noticeHtml(plan) + App.routeUpload.listCards();
     const upload = `<button class="btn btn-primary" data-action="startUpload">${icon("upload", 16)} Upload delivery list</button>`;
     if (!plan || !RT().activeStops(plan).length) {
-      return `${W.title("Route", "No route this week", `<button class="btn btn-outline" data-action="emergency">${icon("siren", 16)} Emergency call</button>${upload}`)}
+      return `${W.title("Route", "No route this week", `<button class="btn btn-outline" data-action="emergency">${icon("callin", 16)} Call-In Delivery</button>${upload}`)}
         ${top}
         <div class="w-empty w-big">Upload this week's delivery list. The Z02 (local) and Z01 (long distance) customers are planned into daily routes.<br>Route is optional: without it, check in and use Add delivery as usual.</div>`;
     }
@@ -30,7 +30,7 @@
         <small class="num">${RT().fmtKm(L.m)} km · ${RT().fmtDur(L.s)}</small><small>${st}</small></button>`;
     }).join("");
     const L = RT().legs(plan, d), list = RT().dayStops(plan, d), done = list.filter((s) => s.status === "done").length;
-    const right = `<button class="btn btn-outline" data-action="emergency">${icon("siren", 16)} Emergency call</button>
+    const right = `<button class="btn btn-outline" data-action="emergency">${icon("callin", 16)} Call-In Delivery</button>
       <button class="btn btn-outline" data-action="replan" data-owner="me">${icon("update", 16)} Re-plan</button>
       ${RT().canChangeDay(plan, d) ? RT().changeDayBtn(d, "me") : ""}
       ${d >= day && RT().pendingOn(plan, d).length > 1 ? `<button class="btn ${editing ? "btn-primary" : "btn-outline"}" data-action="editOrder" data-owner="me">${editing ? "Save order" : "Change order"}</button>` : ""}
