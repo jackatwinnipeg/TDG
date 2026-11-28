@@ -133,7 +133,7 @@
   }
 
   // A delivery record, as done() builds it on the current site.
-  function buildDelivery({ customer, arrivalTime, lbs, notes, emergency }) {
+  function buildDelivery({ customer, arrivalTime, lbs, notes, emergency, callIn }) {
     const d = {
       ...formData(),
       accountNumber: customer.accountNumber || "",
@@ -153,6 +153,7 @@
     d.clientRecordId = uuid();
     // Emergency Charge (ROUTE_PROPOSAL.md decisions 27-28): kept in raw; the old site ignores it.
     if (emergency) d.emergency = true;
+    if (callIn) d.callIn = true; // for a Call-In Delivery stop (decision 64); also kept in raw
     const after = App.data.computeRemaining(openingFor(S().day.vehicle).kg, [...contextRecords(), d]);
     d.remainingVolume = after.remainingExactKg;
     return d;

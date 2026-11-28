@@ -228,6 +228,11 @@ button { cursor: pointer; }
 /* deliveries that came from an Emergency Call */
 .chip.emg { background: var(--bad); color: var(--on-bad); font-weight: 800; letter-spacing: 0.05em; height: 26px; margin-bottom: 6px; }
 .chip.emg.sm { height: 20px; padding: 0 7px; font-size: 10.5px; margin: 0 4px 0 0; vertical-align: 1px; }
+/* deliveries and stops that came from a Call-In Delivery */
+.chip.callin { background: var(--brand); color: var(--on-brand); font-weight: 800; letter-spacing: 0.05em; }
+.chip.callin.sm { height: 20px; padding: 0 7px; font-size: 10.5px; margin: 0 4px 0 0; vertical-align: 1px; }
+.chip.callin.lg { height: 26px; margin-bottom: 6px; }
+.tags2 { display: block; }
 .rowbtn.emg { border-color: var(--bad); box-shadow: inset 5px 0 0 var(--bad); background: linear-gradient(90deg, var(--bad-soft), var(--surface) 55%); }
 .emg-count { color: var(--bad); white-space: nowrap; }
 .emg-toggle { width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; border: 2px solid var(--line-strong); background: var(--surface); border-radius: 14px; padding: 12px 14px; margin-bottom: 14px; }

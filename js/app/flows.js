@@ -613,8 +613,6 @@
     $("#fCity").value = c.city; $("#fRoute").value = c.route;
     $("#custSearch").value = c.accountName;
     $("#custResults").innerHTML = "";
-    // A customer who is today's Emergency Call stop turns Emergency Charge on (decision 28).
-    if (App.route.isPendingEmergency(c.accountNumber)) setEmg(true);
     showArrive();
   }
 
@@ -647,6 +645,7 @@
     const rec = App.day.buildDelivery({
       customer: { accountNumber: draft.acc, accountName: draft.name, accountAddress: draft.addr, city: draft.city, route: draft.route },
       arrivalTime: draft.arrival || nowHHMM(), lbs, notes: draft.note, emergency: draft.emergency,
+      callIn: App.route.isCallIn(draft.acc, draft.stopId),
     });
     try { App.day.addRecord(rec); } catch (error) { App.closeSheet(false); return saveFailed(error); }
     App.closeSheet(false);

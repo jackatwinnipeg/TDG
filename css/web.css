@@ -147,6 +147,7 @@ html.web .w-pill { display: inline-flex; align-items: center; height: 22px; padd
 html.web .w-pill.pos { background: #dcfae5; color: #04250e; }
 html.web .w-pill.warn { background: #fffbeb; color: #92400e; }
 html.web .w-pill.neg { background: #ffedea; color: #831c1e; }
+html.web .w-pill.callin { background: #e0eefa; color: #00305e; gap: 4px; }
 
 html.web .w-answer { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; font-size: 34px; line-height: 1.1; font-weight: 600; letter-spacing: -0.02em; }
 html.web .w-answer small { font-size: 16px; font-weight: 500; color: var(--muted); letter-spacing: 0; }

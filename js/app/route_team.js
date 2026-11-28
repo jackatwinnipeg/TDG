@@ -1,6 +1,6 @@
 /* Route → Team (ROUTE_PROPOSAL.md 3.10, ROLES_PROPOSAL.md decisions 4, 10, 11): every driver's
  * route and progress today. Drivers look; Supervisors and Admins also change another driver's
- * route (order, day, remove, Re-plan, Emergency Call, move a stop to another driver). The driver
+ * route (order, day, remove, Re-plan, Call-In Delivery, move a stop to another driver). The driver
  * then sees "Route updated by <name>". Changes to someone else's route need a connection. */
 (() => {
   "use strict";
@@ -69,7 +69,7 @@
       ${RT().dayChips(p, d, id)}${RT().routeSum(p, d)}
       ${r.mode === "map" ? RT().routeMap(p, [d], id) : RT().stopList(p, d, id)}
       ${can ? `<div class="grid2" style="margin-top:14px">
-        <button class="btn btn-outline" data-action="emergency" data-owner="${esc(id)}">${icon("siren", 18)} Emergency</button>
+        <button class="btn btn-outline" data-action="emergency" data-owner="${esc(id)}">${icon("callin", 18)} Call-In Delivery</button>
         <button class="btn btn-outline" data-action="replan" data-owner="${esc(id)}">${icon("update", 18)} Re-plan</button>
         ${RT().pendingOn(p, d).length > 1 ? `<button class="btn ${editing ? "btn-primary" : "btn-outline"}" data-action="editOrder" data-owner="${esc(id)}">${editing ? "Save order" : "Change order"}</button>` : ""}
         ${RT().deleteBtn(p, d, id)}
@@ -105,7 +105,7 @@
     p.stops.push(s);
     if (!next) await RT().ensureCosts([p.start, p.end, ...RT().dayStops(p, day)]);
     RT().placeStop(p, s);
-    await saveOther([p], "Emergency stop added", `${data.name} added to ${nameOf(owner)}'s route for today${next ? " as the next stop" : ""}.`, `Emergency stop added: ${data.name}`);
+    await saveOther([p], "Call-in stop added", `${data.name} added to ${nameOf(owner)}'s route for today${next ? " as the next stop" : ""}.`, `Call-in stop added: ${data.name}`);
   }
 
   // Move a stop to another driver, same day, where it adds the least driving.

@@ -331,7 +331,7 @@
       completedAt: r.completed_at, accountNumber: r.account_number, accountName: r.account_name,
       accountAddress: r.account_address, accountCity: r.account_city, accountRoute: r.account_route,
       tdgVolume: r.tdg_volume, deliveredVolume: Number(r.delivered_volume) || 0, notes: r.notes,
-      emergency: r.raw?.emergency === true,
+      emergency: r.raw?.emergency === true, callIn: r.raw?.callIn === true,
       raw: V().flattenRawRecord({ ...(r.raw || {}), date: r.work_date, vehicleNo: r.vehicle_no }) || r.raw || null,
       synced: true, remoteId: r.id,
     };
