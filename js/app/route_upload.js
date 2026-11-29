@@ -368,19 +368,18 @@
       plan.start = start; plan.end = end;
       const fresh = stopsToPlan(plan, replacing());
       // A stop at the list's address (not the customer's) is looked up at that address.
-      // Never at the customer's old position. Not on the map: the driver checks the address first. The
-      // map service not answering: planned without a position (the last stop of a day, No position).
+      // Never at the customer's old position. Not on the map (2026-11-29: Dauphin has no house numbers in
+      // the open map data) or the map service not answering: planned without a position (the last stop
+      // of a day, No position), like "Plan without a position" in Check the list.
       const unplaced = [];
       for (const s of fresh.filter((x) => x.needGeo)) {
         s.lat = null; s.lng = null;
-        let p;
+        let p = null;
         try { p = await RT().geocodeText([P().stripUnit(s.addr), s.city, s.prov, "Canada"].filter(Boolean).join(", ")); } catch (error) {
           if (!error.down) throw error;
-          unplaced.push(s.name);
-          continue;
         }
-        if (!p) throw new Error(`The new address for ${s.name} could not be located. Check it before planning.`);
-        Object.assign(s, { lat: p.lat, lng: p.lng });
+        if (p) Object.assign(s, { lat: p.lat, lng: p.lng });
+        else unplaced.push(s.name);
       }
       u.unplaced = unplaced;
       fresh.forEach((s) => { delete s.needGeo; });
