@@ -205,5 +205,5 @@
     setProv: (d) => setProv(d.prov),
   });
 
-  App.location = { init, topbarHtml, label, provName, PROVINCES, isPhone };
+  App.location = { init, topbarHtml, label, provName, PROVINCES, isPhone, position };
 })();

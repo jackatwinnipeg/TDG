@@ -32,13 +32,15 @@
       big = `—<small>kg</small>`;
       sub = esc(o?.loading ? "Loading TDG balance…" : o?.error || "TDG balance not loaded.");
     }
-    const plant = reloadLine();
+    const plant = reloadLine(), wx = App.weather.card();
     return `
-      <section class="card tdg-hero" aria-label="TDG balance">
+      <section class="card tdg-hero"${wx.attr} aria-label="TDG balance">
+        ${wx.bg}
         <div class="card-h"><h2>TDG Balance</h2><span class="chip veh-chip">${icon("truck", 14)} ${esc(d.vehicle || "—")}</span></div>
         <div class="tdg-big" id="tdgBalance">${big}</div>
         <div class="num sub-line">${sub}</div>
         ${plant ? `<div class="small" style="margin-top:6px;opacity:.9">${esc(plant)}</div>` : ""}
+        ${wx.strip}
         <div class="grid2" style="margin-top:12px">
           <button class="btn" data-action="reload">${icon("plus", 18)} Reload</button>
           <button class="btn" data-action="adjust">Adjustment</button>
@@ -130,6 +132,7 @@
     return `
       <div class="page-h"><h1>Today</h1><span class="sub num">${shiftText()}</span></div>
       ${stale}
+      ${App.weather.todayCard()}
       ${App.routeUpload.todayCards()}
       ${tdgCard()}
       ${App.route.todayCard()}

@@ -115,6 +115,9 @@
   const pickPictures = async () => (await call("pickPictures", {}, 900)).pictures || [];
   const readText = (args) => call("readText", args, 60);
 
+  // Read aloud by Android's own speech engine (the weather alert, WEATHER_PROPOSAL.md decision 3).
+  const speak = (text) => call("speak", { text }, 30);
+
   // Outside the app: Google Maps for Navigate; on the website a new tab.
   function openExternal(url) {
     if (available()) return call("openExternal", { url }).catch((error) => App.showResult(false, "Not opened", error.message, ""));
@@ -176,5 +179,5 @@
   }
   App.ACTIONS.appUpdate = () => (update ? offerUpdate() : checkUpdate({ asked: true }));
 
-  App.native = { available, snapshot, renderPage, savePdfs, emailPdfs, printHtml, openExternal, pickPictures, readText, appVersion, checkUpdate, update: () => update };
+  App.native = { available, snapshot, renderPage, savePdfs, emailPdfs, printHtml, openExternal, speak, pickPictures, readText, appVersion, checkUpdate, update: () => update };
 })();

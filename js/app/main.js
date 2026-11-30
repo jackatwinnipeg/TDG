@@ -58,6 +58,7 @@
     await App.route.refresh();
     App.route.replanWaiting();
     App.render();
+    App.weather.check(); // opening the app while on duty counts as coming back to it
   }
 
   document.addEventListener("DOMContentLoaded", () => {

@@ -657,3 +657,71 @@ html:not(.web) .sheet:has(:is(#ciKm, #swEnd)):not(:has(.input:placeholder-shown)
 }
 @keyframes btn-glow { from { box-shadow: 0 0 3px 0 var(--glow, var(--brand)); } }
 @media (prefers-reduced-motion: reduce) { @keyframes btn-glow { } } /* a steady glow instead of a pulse */
+
+/* Weather after Check-in and unsafe-weather alerts (WEATHER_PROPOSAL.md) */
+.wx-row { display: grid; grid-template-columns: 46px 1fr 46px 104px 38px; gap: 8px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.wx-row > :nth-child(n+3) { text-align: right; }
+.wx-head { font-size: 12px; font-weight: 600; color: var(--muted); padding: 4px 0 6px; }
+.wx-unsafe { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; font: inherit; font-size: 14px; background: var(--bad-soft); color: var(--bad); border: 1px solid var(--bad); border-radius: 12px; padding: 12px; margin-bottom: 14px; }
+.wx-unsafe .wx-speak { margin: 0; flex: none; background: var(--surface); color: var(--bad); }
+.dlg-f .wx-speak { flex: 0 0 56px; }
+
+/* WEATHER_PROPOSAL.md section 6: the TDG Balance card's weather picture and line (app only; js/app/weather.js).
+ * Each picture keeps white text readable (at least 4.5:1 where the text is), in light and dark mode. */
+.tdg-hero[data-sky] { position: relative; overflow: hidden; isolation: isolate; color: #fff; }
+.tdg-hero[data-sky] > :not(.wx-bg) { position: relative; z-index: 1; }
+.tdg-hero[data-sky] .btn:focus-visible { outline-color: #fff; }
+.tdg-hero[data-sky=sun]   { background: linear-gradient(160deg, #1670b8 0%, #005a9c 55%, #004a85 100%); }
+.tdg-hero[data-sky=night] { background: linear-gradient(160deg, #10305a 0%, #0a2246 60%, #061733 100%); }
+.tdg-hero[data-sky=cloud] { background: linear-gradient(160deg, #46617d 0%, #34506d 60%, #283f58 100%); }
+.tdg-hero[data-sky=rain]  { background: linear-gradient(160deg, #31506e 0%, #233d58 60%, #182c42 100%); }
+.tdg-hero[data-sky=snow]  { background: linear-gradient(160deg, #3b5d84 0%, #2b4b70 60%, #203a5a 100%); }
+.tdg-hero[data-sky=ice]   { background: linear-gradient(160deg, #22607e 0%, #194a66 60%, #12384f 100%); }
+.tdg-hero[data-sky=storm] { background: linear-gradient(160deg, #2a3850 0%, #1c2739 60%, #121a28 100%); }
+.tdg-hero[data-sky=fog]   { background: linear-gradient(160deg, #586c82 0%, #46596e 60%, #374859 100%); }
+.wx-bg { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+.wx-bg > * { position: absolute; }
+/* A soft shade on the left keeps the balance number clear of what moves behind it. */
+.wx-bg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0, 18, 40, 0.28), rgba(0, 18, 40, 0) 70%); }
+/* Each piece's duration and delay are set on the piece (weather.js), so a redraw carries on where it was. */
+.wx-sun { right: 22px; top: 52px; width: 64px; height: 64px; border-radius: 50%; background: radial-gradient(circle, #ffe9a3 0 45%, #ffd257 62%, rgba(255, 210, 87, 0) 72%); box-shadow: 0 0 40px 18px rgba(255, 214, 102, 0.35); animation: wx-pulse 5s ease-in-out infinite; }
+.wx-rays { right: -6px; top: 24px; width: 120px; height: 120px; border-radius: 50%; opacity: 0.55; background: repeating-conic-gradient(rgba(255, 230, 150, 0.55) 0 6deg, transparent 6deg 30deg); -webkit-mask: radial-gradient(circle, transparent 0 38%, #000 40% 62%, transparent 72%); mask: radial-gradient(circle, transparent 0 38%, #000 40% 62%, transparent 72%); animation: wx-turn 40s linear infinite; }
+.wx-moon { right: 30px; top: 50px; width: 46px; height: 46px; border-radius: 50%; box-shadow: inset -12px 4px 0 0 #f3f0dc, 0 0 26px 4px rgba(243, 240, 220, 0.18); }
+.wx-star { width: 3px; height: 3px; border-radius: 50%; background: #fff; animation: wx-twinkle 3.2s ease-in-out infinite; }
+.wx-cloud { left: 0; width: 120px; height: 36px; border-radius: 36px; background: rgba(255, 255, 255, var(--a, 0.3)); animation: wx-drift 46s linear infinite; }
+.wx-cloud::before, .wx-cloud::after { content: ""; position: absolute; border-radius: 50%; background: inherit; }
+.wx-cloud::before { width: 52px; height: 52px; left: 18px; top: -26px; }
+.wx-cloud::after { width: 40px; height: 40px; left: 58px; top: -18px; }
+.wx-drop { width: 1.6px; height: 16px; border-radius: 2px; background: linear-gradient(transparent, rgba(220, 235, 255, 0.75)); transform: rotate(var(--r, 12deg)); animation: wx-fall 0.8s linear infinite; }
+.tdg-hero[data-sky=ice] .wx-drop { width: 2px; background: linear-gradient(transparent, rgba(190, 245, 255, 0.95)); }
+.wx-flake { width: var(--s, 5px); height: var(--s, 5px); border-radius: 50%; background: rgba(255, 255, 255, var(--a, 0.85)); animation: wx-snow 8s linear infinite; }
+.wx-spark { width: 6px; height: 6px; background: radial-gradient(circle, #fff 0 20%, rgba(190, 245, 255, 0.6) 40%, transparent 70%); animation: wx-twinkle 2.4s ease-in-out infinite; }
+.wx-gust { left: 0; height: 2px; border-radius: 2px; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent); animation: wx-sweep 2.6s ease-in infinite; }
+.wx-flash { inset: 0; background: #fff; opacity: 0; animation: wx-flash 7s linear infinite; } /* one soft flash every 7 s (decision 16) */
+.wx-fogband { left: -40%; width: 180%; height: 26px; border-radius: 26px; background: rgba(255, 255, 255, 0.16); filter: blur(6px); animation: wx-fog 18s ease-in-out infinite alternate; }
+@keyframes wx-turn { to { transform: rotate(360deg); } }
+@keyframes wx-pulse { 50% { transform: scale(1.06); box-shadow: 0 0 48px 22px rgba(255, 214, 102, 0.42); } }
+@keyframes wx-twinkle { 50% { opacity: 0.25; } }
+@keyframes wx-drift { from { transform: translateX(-160px); } to { transform: translateX(560px); } }
+@keyframes wx-fall { from { transform: translate(0, -40px) rotate(var(--r, 12deg)); } to { transform: translate(var(--x, -60px), 300px) rotate(var(--r, 12deg)); } }
+@keyframes wx-snow { 0% { transform: translate(0, -20px); } 50% { transform: translate(calc(var(--x, 0px) / 2 + 14px), 140px); } 100% { transform: translate(var(--x, 0px), 310px); } }
+@keyframes wx-sweep { 0% { transform: translateX(-120px); opacity: 0; } 20% { opacity: 1; } 100% { transform: translateX(520px); opacity: 0; } }
+@keyframes wx-flash { 0%, 90%, 100% { opacity: 0; } 91% { opacity: 0.32; } 93% { opacity: 0.05; } 95% { opacity: 0.22; } 98% { opacity: 0; } }
+@keyframes wx-fog { to { transform: translateX(22%); } }
+/* Android's "Remove animations": a still picture. */
+@media (prefers-reduced-motion: reduce) { .wx-bg * { animation: none !important; } }
+/* Now on the left, the next 2 hours on the right; a tap opens the 8-hour window. */
+.wx-strip { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 12px; padding: 8px 10px; text-align: left; border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 14px; background: rgba(0, 18, 40, 0.28); color: inherit; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.wx-strip:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.wx-now { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.wx-now svg { flex: none; }
+.wx-now .t { display: block; font-size: 24px; font-weight: 750; letter-spacing: -0.02em; line-height: 1.05; }
+.wx-now .c { min-width: 0; line-height: 1.2; }
+.wx-now .c b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 13.5px; }
+.wx-now .w { display: block; font-size: 12px; opacity: 0.88; }
+.wx-now .w svg { vertical-align: -2px; margin-right: 3px; }
+.wx-next { display: flex; gap: 2px; flex: none; }
+.wx-h { display: grid; justify-items: center; gap: 1px; width: 48px; font-size: 12px; line-height: 1.15; }
+.wx-h small { font-size: 11.5px; opacity: 0.85; }
+.wx-h b { font-size: 14px; }
+.wx-next .wx-h + .wx-h { border-left: 1px solid rgba(255, 255, 255, 0.18); }
