@@ -221,10 +221,10 @@
       done = { list: "Using the list address", customer: "Using the customer address", update: "Customer address will be updated" }[r.addr] || "";
     } else {
       body = `<div class="small muted">${esc(row.pos)} · “${esc(it.addr || row.addr)}” ${it.down ? "could not be looked up: the map service is not answering right now. Plan it without a position, or try again later." : "could not be found on the map."}</div>
-        <div class="field" style="margin:8px 0 0"><label class="label" for="geo-${esc(it.key)}">Try the address written another way</label>
-          <div class="row"><input class="input grow" id="geo-${esc(it.key)}" placeholder="e.g. 107 Burning Glass Road, Winnipeg" autocomplete="off"><button class="btn btn-sm btn-primary" data-action="geoTry" data-key="${esc(it.key)}">Find</button></div></div>`;
+        <div class="field" style="margin:8px 0 0"><label class="label" for="geo-${esc(it.key)}">Try the address written another way, or coordinates from Google Maps</label>
+          <div class="row"><input class="input grow" id="geo-${esc(it.key)}" placeholder="e.g. 107 Burning Glass Road, Winnipeg or 51.14665, -100.04958" autocomplete="off"><button class="btn btn-sm btn-primary" data-action="geoTry" data-key="${esc(it.key)}">Find</button></div></div>`;
       opts = opt("skip", "1", "Plan without a position");
-      done = r.pos ? "Position found and saved to Customers" : "Planned without a position (last stop of a day)";
+      done = r.pos ? (r.stopOnly ? "Position set for this stop only" : "Position found and saved to Customers") : "Planned without a position (last stop of a day)";
     }
     return `<div class="attn ${ok ? "done" : ""}">
       <div class="attn-h"><span><b>${esc(row.name || it.c?.accountName || row.pos)}</b> ${carryChip(row)}</span><span class="chip ${ok ? "ok" : "warn"}">${ok ? `${icon("check", 12)} Done` : head}</span></div>
@@ -528,13 +528,27 @@
     const it = up().an.attn.find((x) => x.key === d.key);
     const text = ($(`#geo-${CSS.escape(d.key)}`)?.value || "").trim();
     if (!text) return App.snackbar("Type the address first.");
+    // Saved on the customer for every driver, logged like a position fixed by hand (decision 15).
+    const toCustomer = async (p) => {
+      const { data } = await App.data.call(sb().rpc("tdg_customer_set_position", { p_customer_id: it.c.id, p_lat: p.lat, p_lng: p.lng }));
+      App.data.putCustomer({ ...it.c, lat: data.lat, lng: data.lng, geoSource: "manual" }, S().loc?.prov || "");
+      return { lat: data.lat, lng: data.lng };
+    };
+    // Coordinates (decision 67) are shown on the map first; for the list's address they are this stop's only (decision 68).
+    if (P().looksLikeCoords(text)) {
+      const u = up(), stopOnly = !!it.addr && !P().sameAddress(it.addr, it.c.accountAddress);
+      const err = RT().confirmCoords(text, { title: `Position · ${esc(it.row.name || it.c.accountName)}`, note: stopOnly ? "It is used for this stop only." : "It is saved to Customers for every driver.",
+        save: async (p) => {
+          try { u.res[d.key] = { pos: stopOnly ? p : await toCustomer(p), stopOnly }; } catch (error) { App.sheetBusy(false); return App.sheetErr(`Not saved: ${RT().reason(error)}`); }
+          App.closeSheet(false);
+          App.render();
+        } });
+      return err && App.snackbar(err);
+    }
     try {
       const p = await RT().geocodeText(/\d/.test(text) && !/,/.test(text) ? `${text}, ${it.c.city || "Winnipeg"}` : text);
       if (!p) return App.snackbar(`“${text}” was not found either.`);
-      // Saved on the customer for every driver, logged like a position fixed by hand (decision 15).
-      const { data } = await App.data.call(sb().rpc("tdg_customer_set_position", { p_customer_id: it.c.id, p_lat: p.lat, p_lng: p.lng }));
-      App.data.putCustomer({ ...it.c, lat: data.lat, lng: data.lng, geoSource: "manual" }, S().loc?.prov || "");
-      up().res[d.key] = { pos: { lat: data.lat, lng: data.lng } };
+      up().res[d.key] = { pos: await toCustomer(p) };
       App.render();
     } catch (error) { App.snackbar(`Not found: ${RT().reason(error)}`); }
   }

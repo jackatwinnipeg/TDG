@@ -28,6 +28,15 @@
   // ...and the unit at the end too ("1225 St Mary's Rd Unit 5", "11 Reenders Dr #70"), as tdg-route does.
   const stripUnit = (addr) => stripFront(addr).replace(/\s+(?:(?:unit|suite|ste|apt)\b\.?|#)\s*[\w-]+\s*$/i, "").trim();
 
+  // Coordinates typed by hand, as Google Maps copies them ("51.146650, -100.049577"); null for anything
+  // else. Three decimals at least, so the numbers of an address are never read as a position.
+  const looksLikeCoords = (text) => /^[\s\d.,;()°-]+$/.test(String(text || "")) && /\d\.\d/.test(String(text));
+  function coordsOf(text) {
+    const m = /^\(?\s*(-?\d{1,2}\.\d{3,})\s*°?\s*[,;\s]\s*(-?\d{1,3}\.\d{3,})\s*°?\s*\)?$/.exec(String(text || "").trim());
+    return m ? { lat: Number(m[1]), lng: Number(m[2]) } : null;
+  }
+  const inCanada = (p) => p.lat >= 41 && p.lat <= 84 && p.lng >= -142 && p.lng <= -52; // the box tdg-route accepts
+
   // Addresses compared without case, punctuation or units, with street types normalized, so
   // "1124 St Marys Road" and "1124 St. Mary's Rd" are the same and only real differences ask (3.2).
   const WORDS = { saint: "saint", street: "st", st: "st", road: "rd", rd: "rd", avenue: "ave", ave: "ave", av: "ave", boulevard: "blvd", blvd: "blvd", drive: "dr", dr: "dr",
@@ -443,7 +452,7 @@
     return [];
   }
 
-  const api = { normAcc, routeOf, stripUnit, normAddr, sameAddress, legacyNormAddr, columnOf, splitCity, readList, mergeLists, estimate, pointKey, costTable, pathCost,
+  const api = { normAcc, routeOf, stripUnit, looksLikeCoords, coordsOf, inCanada, normAddr, sameAddress, legacyNormAddr, columnOf, splitCity, readList, mergeLists, estimate, pointKey, costTable, pathCost,
     orderStops, evenSizes, streetOf, sideGroups, orderDay, splitDays, splitRegions, cheapestIndex, legs, missingPoints };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.TDG_ROUTE_PLAN = api;

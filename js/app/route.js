@@ -539,7 +539,7 @@
             <button class="btn btn-outline" data-action="moveDriver" data-id="${esc(s.id)}" data-owner="${esc(owner)}">${icon("swap", 18)} Another driver</button></div>`);
       b.push(`<button class="btn btn-danger-outline block" data-action="removeStop" data-id="${esc(s.id)}" data-owner="${esc(owner)}">${icon("trash", 18)} Remove (order cancelled)</button>`);
     }
-    if (c && App.canAddCustomer() && !draft) b.push(`<button class="btn btn-sm btn-outline block" data-action="fixPos" data-id="${esc(c.id)}">${icon("pin", 16)} Wrong position? Fix it</button>`);
+    if (c && App.canAddCustomer() && owner !== "draft") b.push(`<button class="btn btn-sm btn-outline block" data-action="fixPos" data-id="${esc(c.id)}" data-stop="${esc(s.id)}" data-owner="${esc(owner)}">${icon("pin", 16)} Wrong position? Fix it</button>`);
     const when = s.status === "done" ? `<span class="chip ok">${icon("check", 12)} Delivered ${esc(s.doneAt || "")}</span>` : `<span class="chip">${s.date === today() ? "Today" : dayLabel(s.date)}</span>`;
     const whose = own ? "" : draft ? " · New plan" : ` · ${esc(App.routeTeam.nameOf(owner))}'s route`;
     const list = dayStops(plan, s.date), road = App.routePlanner?.cached([plan.start, ...list, plan.end].filter(Boolean));
@@ -1124,41 +1124,91 @@
   }
 
   /* ---------------- customer positions (decision 15) ---------------- */
-  // On the phone, at the customer: the phone's position becomes the customer's, for every driver.
+  // On the phone, at the customer: the phone's position becomes the customer's, for every driver. Or
+  // coordinates typed by hand, e.g. copied from Google Maps (2026-11-29, decision 67).
+  // Coordinates for a stop whose address is not the customer's (the list's address) are for that stop
+  // only (decision 68); "Use my current location" stays the customer's (decision 15).
+  const listStop = (d, c) => { const s = d.stop ? findStop(d.owner, d.stop) : null; return s && c && !P().sameAddress(s.addr, c.accountAddress) ? s : null; };
   function openFixPos(d) {
     const c = App.data.cachedCustomers().find((x) => x.id === d.id);
     if (!c) return;
+    const keys = `data-id="${esc(c.id)}" data-stop="${esc(d.stop || "")}" data-owner="${esc(d.owner || "")}"`;
     App.openSheet({
       title: `Position · ${esc(c.accountName)}`,
       body: `<div class="kmbox" style="margin-bottom:12px"><b>${esc([c.accountAddress, c.city].filter(Boolean).join(", "))}</b><div class="small muted">${c.lat == null ? "No position yet." : c.geoSource === "manual" ? "Position set by hand." : "Position found from the address."}</div></div>
         <p class="muted" style="margin:0 0 12px">Stand at the customer's fill box, then save. The position is used by every driver; the change is logged and supervisors can change it back.</p>
-        <button class="btn btn-primary block" data-action="savePosHere" data-id="${esc(c.id)}">${icon("locate", 18)} Use my current location</button>
-        <p class="hint">Picking the position on a street map comes with the map update.</p>`,
+        <button class="btn btn-primary block" data-action="savePosHere" ${keys}>${icon("locate", 18)} Use my current location</button>
+        <div class="field" style="margin:16px 0 0"><label class="label" for="posCoords">Or coordinates</label>
+          <div class="row"><input class="input grow" id="posCoords" placeholder="e.g. 51.14665, -100.04958" autocomplete="off"><button class="btn btn-sm btn-outline" data-action="posCoords" ${keys}>Show on map</button></div></div>
+        <p class="hint">In Google Maps, press and hold the fill box (satellite view helps): the coordinates show at the top. Copy them here.${listStop(d, c) ? ` This stop's address (${esc(findStop(d.owner, d.stop).addr)}) is not the one in Customers, so coordinates are used for this stop only.` : ""}</p>`,
     });
   }
   async function savePosHere(d) {
     App.sheetBusy(true);
-    let synced = true;
     const pos = await phonePosition();
     if (!pos) { App.sheetBusy(false); return App.sheetErr("The phone's location is off or not available."); }
+    return savePos(d, pos, false);
+  }
+  function posCoords(d) {
+    const c = App.data.cachedCustomers().find((x) => x.id === d.id);
+    if (!c) return;
+    const err = confirmCoords(document.getElementById("posCoords")?.value, { title: `Position · ${esc(c.accountName)}`,
+      note: listStop(d, c) ? "It is used for this stop only." : "It is used by every driver; the change is logged.", save: (p) => savePos(d, p, true) });
+    if (err) App.sheetErr(err);
+  }
+  async function savePos(d, pos, typed) {
+    let synced = true, s = null;
     try {
-      const { data } = await App.data.call(sb().rpc("tdg_customer_set_position", { p_customer_id: d.id, p_lat: pos.lat, p_lng: pos.lng }));
       const c = App.data.cachedCustomers().find((x) => x.id === d.id);
-      if (c) App.data.putCustomer({ ...c, lat: data.lat, lng: data.lng, geoSource: "manual", curb: null, curbFor: "" }, S().loc?.prov || "");
-      const changed = [];
-      for (const p of [R().plan, R().next]) {
-        const matches = (p?.stops || []).filter((s) => s.status === "pending" && c && P().normAcc(s.acc) === P().normAcc(c.accountNumber) && P().sameAddress(s.addr, c.accountAddress));
-        matches.forEach((s) => Object.assign(s, { lat: data.lat, lng: data.lng }));
-        if (matches.length) changed.push(p);
+      s = typed ? listStop(d, c) : null;
+      if (s) {
+        if (!mayEdit(d.owner)) throw new Error("Only the driver or a supervisor can change this stop.");
+        Object.assign(s, { lat: pos.lat, lng: pos.lng });
+        synced = await commit([planFor(d.owner)]);
+      } else {
+        const { data } = await App.data.call(sb().rpc("tdg_customer_set_position", { p_customer_id: d.id, p_lat: pos.lat, p_lng: pos.lng }));
+        if (c) App.data.putCustomer({ ...c, lat: data.lat, lng: data.lng, geoSource: "manual", curb: null, curbFor: "" }, S().loc?.prov || "");
+        const changed = [];
+        for (const p of [R().plan, R().next]) {
+          const matches = (p?.stops || []).filter((x) => x.status === "pending" && c && P().normAcc(x.acc) === P().normAcc(c.accountNumber) && P().sameAddress(x.addr, c.accountAddress));
+          matches.forEach((x) => Object.assign(x, { lat: data.lat, lng: data.lng }));
+          if (matches.length) changed.push(p);
+        }
+        if (changed.length) synced = await commit(changed); else persist();
       }
-      if (changed.length) synced = await commit(changed); else persist();
     } catch (error) {
       App.sheetBusy(false);
       return App.sheetErr(`Not saved: ${reason(error)}`);
     }
     App.closeSheet(false);
-    App.showResult(true, "Position saved", "Customer position saved to Supabase.", synced ? "Your pending stops use this position. Re-plan to update the roads. Your name and the time are logged." : "The route update was not confirmed. Check the route and upload status before re-planning.");
+    App.showResult(true, "Position saved", s ? "Saved for this stop only." : "Customer position saved to Supabase.", !synced ? "The route update was not confirmed. Check the route and upload status before re-planning."
+      : s ? "Customers keeps its own position. Re-plan to update the roads." : "Your pending stops use this position. Re-plan to update the roads. Your name and the time are logged.");
     App.render();
+  }
+  // Coordinates typed by hand are shown on the street map first; saved only after "Save this position".
+  // Returns the reason they cannot be used, or "" when the map is shown.
+  let pendingPos = null;
+  function confirmCoords(text, { title, note, save }) {
+    text = String(text || "").trim();
+    const p = P().coordsOf(text);
+    if (!p) return text ? "Write the coordinates as two numbers with decimals, e.g. 51.14665, -100.04958." : "Paste or type the coordinates first.";
+    if (!P().inCanada(p)) return "These coordinates are not in Canada. Check them: the second number starts with a minus sign.";
+    pendingPos = { p, save };
+    const id = `routeMap${++mapCount}`;
+    App.openSheet({
+      title,
+      body: `<div class="map-wrap" id="${id}" role="img" aria-label="The coordinates on the map"></div>
+        <p class="num" style="margin:10px 0 4px"><b>${p.lat.toFixed(6)}, ${p.lng.toFixed(6)}</b></p>
+        <p class="muted small" style="margin:0">Check that the dot is on the customer's fill box. ${esc(note)}</p>`,
+      footer: `<button class="btn btn-outline" data-action="sheetCancel">Cancel</button><button class="btn btn-primary" data-action="savePosCoords">Save this position</button>`,
+    });
+    queueMicrotask(() => mountMap(id, { layers: [{ color: "#005591", stops: [{ s: p, n: "" }] }] }));
+    return "";
+  }
+  function savePosCoords() {
+    if (!pendingPos) return;
+    App.sheetBusy(true);
+    return pendingPos.save(pendingPos.p);
   }
 
   // Opening the Route tab reads the server again (a supervisor may have changed the route), at most twice a minute.
@@ -1196,6 +1246,8 @@
     dismissNotice: () => { const n = R().plan?.notice; if (n?.at) device.set(`routeNotice:${S().session.userId}`, n.at); App.render(); },
     fixPos: (d) => { App.closeSheet(false); openFixPos(d); },
     savePosHere,
+    posCoords,
+    savePosCoords,
   });
 
   App.route = {
@@ -1203,6 +1255,6 @@
     assign, renumber, ensureDate, dayColor, curPos, costTable, ensureCosts, locateCustomers, geocodeText, findCustomer, routeFn,
     load, refresh, persist, commit, uploaded, afterDelivery, untick, isCallIn, todayCard, offDutyLine, offDuty, planDates,
     reorderToday, insertCheapest, placeStop, planning, ESTIMATED, serviceDown, deleteBtn, dragOn, dropAttrs, dragAttrs, routeMap, stopList, dayChips, routeSum, planningInfo, legs, fmtKm, fmtDur, srcChips, planFor, canEditOthers, reason, replanWaiting,
-    noticeHtml, canChangeDay, changeDayBtn, confirmReplan,
+    noticeHtml, canChangeDay, changeDayBtn, confirmReplan, confirmCoords,
   };
 })();
