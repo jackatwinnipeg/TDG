@@ -1,9 +1,8 @@
 /* /js/admin.js
- * Admin page (website only, Admin accounts only; ROLES_PROPOSAL.md decisions 6, 8, 13):
+ * Account calls and rules for the website's Users page (js/app/web_admin.js loads it on demand;
+ * ROLES_PROPOSAL.md decisions 6, 8, 18-21). The old admin.html page was retired on 2026-11-29.
  * - Users: public.tdg_profiles, the five roles
- * - Create / update / deactivate users through the new site's Edge Functions
- *   (tdg-admin-create-user, tdg-admin-update-user); the current site keeps admin-*.
- * - Customers and reload plants moved to the Customers page (js/app/customers.js).
+ * - Create / update / deactivate through the Edge Functions tdg-admin-create-user / tdg-admin-update-user
  *
  * IMPORTANT:
  * - username === driver_number
@@ -11,18 +10,8 @@
 (() => {
   "use strict";
 
-  const $ = (id) => document.getElementById(id);
-  const on = (el, ev, fn, opts) => el && el.addEventListener(ev, fn, opts);
   const safe = (v) => String(v ?? "").trim();
   const lower = (v) => safe(v).toLowerCase();
-
-  const escapeHtml = (s) =>
-    String(s ?? "")
-      .replaceAll("&", "&amp;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;")
-      .replaceAll('"', "&quot;")
-      .replaceAll("'", "&#039;");
 
   const SIGNED_OUT = "Your sign-in has expired. Please sign in again.";
   const ROLES = [
@@ -34,45 +23,11 @@
     // the third item is the full name, shown only in the Add User role list.
     ["viewer", "CSR", "CSR (Customer Service Representative)"],
   ];
-  const roleLabel = (r) => (ROLES.find(([k]) => k === r) || [r, r])[1];
 
   function getSb() {
     const sb = window.supabaseClient;
     if (!sb?.from || !sb?.auth) throw new Error("Supabase client not initialized");
     return sb;
-  }
-
-  async function requireAdminPageAccess() {
-    const sb = getSb();
-    const tdgSession = await window.TDG_AUTH?.requireAuthAsync?.({ roles: ["admin"] });
-    if (!tdgSession) return false;
-
-    const { data: { user }, error: userError } = await sb.auth.getUser();
-    if (userError || !user) {
-      alert(SIGNED_OUT);
-      window.location.replace("./login.html");
-      return false;
-    }
-
-    const { data: profile, error: profileError } = await sb
-      .from("tdg_profiles")
-      .select("id, username, display_name, role, email, is_active")
-      .eq("id", user.id)
-      .single();
-    if (profileError || !profile) {
-      alert("Your account was not found. Please sign in again.");
-      window.location.replace("./login.html");
-      return false;
-    }
-    if (profile.role !== "admin" || !profile.is_active) {
-      alert("Only admin accounts can open this page.");
-      window.location.replace("./index.html");
-      return false;
-    }
-
-    if ($("who")) $("who").textContent = `Signed in: ${profile.display_name || profile.username} (${roleLabel(profile.role)})`;
-    on($("btnLogout"), "click", async () => { await window.TDG_AUTH.logout(); });
-    return true;
   }
 
   // Edge Function call with the admin's session; a 401 refreshes the session and retries once.
@@ -124,39 +79,10 @@
     return body;
   }
 
-  function showApiError(err, fallback) {
-    const msg = String(err?.message || fallback);
-    alert(msg);
-    if (msg.startsWith(SIGNED_OUT) || msg.includes("Invalid session") || msg.includes("Missing bearer token")) window.location.href = "./login.html";
-  }
-
   const FN = {
     createUser: "tdg-admin-create-user",
     updateUser: "tdg-admin-update-user",
   };
-
-  function openModal(title, bodyHtml, { onClose } = {}) {
-    const backdrop = $("modalBackdrop");
-    $("modalTitle").textContent = title;
-    $("modalBody").innerHTML = bodyHtml;
-    backdrop.style.display = "flex";
-    backdrop.setAttribute("aria-hidden", "false");
-    let closed = false;
-    const esc = (ev) => { if (ev.key === "Escape") close(); };
-    const close = () => {
-      if (closed) return;
-      closed = true;
-      backdrop.style.display = "none";
-      backdrop.setAttribute("aria-hidden", "true");
-      $("modalBody").innerHTML = "";
-      document.removeEventListener("keydown", esc);
-      backdrop.onclick = null;
-      onClose && onClose();
-    };
-    backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
-    document.addEventListener("keydown", esc);
-    return { close };
-  }
 
   const Rules = {
     driverNumber: (v) => /^[A-Za-z0-9._-]{2,32}$/.test(v),
@@ -249,160 +175,4 @@
 
   // The website's Users page (js/app/web_admin.js) uses the same calls and rules.
   window.TDG_ADMIN = { Api, ROLES, Rules };
-
-  const stamp = (iso) => (iso ? escapeHtml(iso.slice(0, 19).replace("T", " ")) : "-");
-
-  async function renderUsers() {
-    const wrap = $("usersTableWrap");
-    if (!wrap) return;
-    let users;
-    try {
-      const q = lower($("userSearch")?.value);
-      users = await Api.list();
-      if (q) users = users.filter((u) => [u.driverNumber, u.displayName, u.email, u.phone].some((v) => lower(v).includes(q)));
-      users.sort((a, b) => a.driverNumber.localeCompare(b.driverNumber));
-    } catch (e) {
-      wrap.innerHTML = `<div class="empty">Users not loaded: ${escapeHtml(e.message || "error")}</div>`;
-      return;
-    }
-    const rows = users.map((u) => {
-      const sub = [
-        u.displayName ? escapeHtml(u.displayName) : "",
-        u.vehicleNo ? `Vehicle: ${escapeHtml(u.vehicleNo)}` : "",
-        u.phone ? `Phone: ${escapeHtml(u.phone)}` : "",
-        u.email ? `Email: ${escapeHtml(u.email)}` : "",
-      ].filter(Boolean).join(" · ");
-      return `
-        <tr data-user="${escapeHtml(u.driverNumber)}">
-          <td>
-            <div style="font-weight:800">${escapeHtml(u.driverNumber)}</div>
-            ${sub ? `<div class="muted" style="margin-top:6px">${sub}</div>` : ""}
-          </td>
-          <td><span class="chip">${escapeHtml(roleLabel(u.role))}</span> <span class="chip">${u.isActive ? "Active" : "Deactivated"}</span>${u.mustChangePassword ? ` <span class="chip">Must change password</span>` : ""}</td>
-          <td><div class="muted">Created: ${stamp(u.createdAt)}</div><div class="muted">Updated: ${stamp(u.updatedAt)}</div></td>
-          <td style="white-space:nowrap">
-            <button class="btn secondary" data-act="user-edit" data-id="${escapeHtml(u.id)}" type="button">Edit</button>
-            ${u.isActive ? `<button class="btn warn" data-act="user-off" data-id="${escapeHtml(u.id)}" type="button">Deactivate</button>` : ""}
-          </td>
-        </tr>`;
-    }).join("");
-    wrap.innerHTML = `
-      <table class="table">
-        <thead><tr><th>User</th><th>Role / status</th><th>Time</th><th>Actions</th></tr></thead>
-        <tbody>${rows || `<tr><td colspan="4">No users.</td></tr>`}</tbody>
-      </table>`;
-  }
-
-  function userFormHtml({ mode, data }) {
-    const u = data || {};
-    const isEdit = mode === "edit";
-    const role = u.role || "driver";
-    return `
-      <div>
-        <label for="f_driverNumber">Driver Number (sign-in)</label>
-        <input id="f_driverNumber" value="${escapeHtml(u.driverNumber || "")}" placeholder="999999" />
-      </div>
-      <div class="row2" style="margin-top:10px">
-        <div><label for="f_displayName">Display Name</label><input id="f_displayName" value="${escapeHtml(u.displayName || "")}" /></div>
-        <div><label for="f_role">Role</label>
-          <select id="f_role">${ROLES.map(([k, n, full]) => `<option value="${k}" ${role === k ? "selected" : ""}>${full || n}</option>`).join("")}</select></div>
-      </div>
-      <div class="row2" style="margin-top:10px">
-        <div><label for="f_vehicleNo">Vehicle No</label><input id="f_vehicleNo" value="${escapeHtml(u.vehicleNo || "")}" /></div>
-        <div><label for="f_active">Status</label>
-          <select id="f_active"><option value="1" ${u.isActive !== false ? "selected" : ""}>Active</option><option value="0" ${u.isActive === false ? "selected" : ""}>Deactivated</option></select></div>
-      </div>
-      <div class="row2" style="margin-top:10px">
-        <div><label for="f_phone">Phone</label><input id="f_phone" value="${escapeHtml(u.phone || "")}" /></div>
-        <div><label for="f_email">Email</label><input id="f_email" value="${escapeHtml(u.email || "")}" /></div>
-      </div>
-      <div class="row2" style="margin-top:10px">
-        <div><label for="f_password">${isEdit ? "New password (leave empty to keep it)" : "First password"}</label><input id="f_password" type="password" autocomplete="new-password" /></div>
-        <div style="display:flex;align-items:end">
-          <label style="display:flex;align-items:center;gap:8px;margin:0">
-            <input id="f_mustChange" type="checkbox" ${u.mustChangePassword || !isEdit ? "checked" : ""} />
-            Must change the password at the next sign-in
-          </label>
-        </div>
-      </div>
-      <p class="muted" style="margin-top:10px">Supervisors and Managers use the new website and app only. Only Admins manage users.</p>
-      <div class="divider"></div>
-      <div class="right-actions">
-        <button class="btn secondary" id="btnCancel" type="button">Cancel</button>
-        <button class="btn ok" id="btnSave" type="button">${isEdit ? "Save" : "Add"}</button>
-      </div>`;
-  }
-
-  const readForm = () => ({
-    driverNumber: safe($("f_driverNumber").value),
-    displayName: safe($("f_displayName").value),
-    role: $("f_role").value,
-    isActive: $("f_active").value === "1",
-    mustChangePassword: $("f_mustChange").checked,
-    vehicleNo: safe($("f_vehicleNo").value),
-    phone: safe($("f_phone").value),
-    email: safe($("f_email").value),
-    password: String($("f_password").value),
-  });
-
-  function openCreateUser() {
-    const modal = openModal("Add User", userFormHtml({ mode: "create", data: {} }), { onClose: renderUsers });
-    $("btnCancel").onclick = () => modal.close();
-    $("btnSave").onclick = async () => {
-      try {
-        await Api.create(readForm());
-        modal.close();
-        alert("User added.");
-      } catch (e) {
-        showApiError(e, "User not added.");
-      }
-    };
-  }
-
-  async function findUser(id) {
-    try { return (await Api.list()).find((x) => x.id === id) || null; } catch { alert("Users not loaded. Try again."); return undefined; }
-  }
-
-  async function openEditUser(id) {
-    const u = await findUser(id);
-    if (u === undefined) return;
-    if (!u) return alert("This user no longer exists.");
-    const modal = openModal(`Edit User · ${u.driverNumber}`, userFormHtml({ mode: "edit", data: u }), { onClose: renderUsers });
-    $("btnCancel").onclick = () => modal.close();
-    $("btnSave").onclick = async () => {
-      try {
-        await Api.update(id, { ...readForm(), expectedUpdatedAt: u.updatedAt });
-        modal.close();
-        alert("Saved.");
-      } catch (e) {
-        showApiError(e, "Not saved.");
-      }
-    };
-  }
-
-  async function deactivateUser(id) {
-    const u = await findUser(id);
-    if (!u) return;
-    if (!confirm(`Deactivate ${u.driverNumber}${u.displayName ? ` (${u.displayName})` : ""}? The account can no longer sign in; its records stay.`)) return;
-    try {
-      await Api.deactivate(u);
-      alert("Deactivated. The records stay.");
-      renderUsers();
-    } catch (e) {
-      showApiError(e, "Not deactivated.");
-    }
-  }
-
-  if (!$("panel-users")) return; // loaded by the website's own pages for TDG_ADMIN only
-  on($("userSearch"), "input", () => renderUsers(), { passive: true });
-  on($("btnAddUser"), "click", () => openCreateUser(), { passive: true });
-  on(document, "click", (e) => {
-    const btn = e.target?.closest?.("button[data-act]");
-    if (!btn) return;
-    const act = btn.getAttribute("data-act");
-    if (act === "user-edit") return openEditUser(btn.getAttribute("data-id"));
-    if (act === "user-off") return deactivateUser(btn.getAttribute("data-id"));
-  });
-
-  requireAdminPageAccess().then((ok) => { if (ok) renderUsers(); });
 })();
