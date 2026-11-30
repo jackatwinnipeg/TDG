@@ -1,7 +1,8 @@
 /* Website Admin pages (mockups/web-v1; ROLES_PROPOSAL.md decisions 6–9, 27, 28), Admin only, website only:
- * - Users: the accounts in tdg_profiles through the same calls and rules as admin.html (js/admin.js,
- *   tdg-admin-create-user / tdg-admin-update-user). Accounts are deactivated, never deleted (owner,
- *   2026-10-29); the only active Admin cannot change role or be deactivated (decision 9).
+ * - Users: the accounts in tdg_profiles through js/admin.js (tdg-admin-create-user /
+ *   tdg-admin-update-user). Accounts are deactivated, never deleted (owner, 2026-10-29); the only
+ *   active Admin cannot change role or be deactivated (decision 9). The Driver Number can be changed
+ *   here after a confirmation (decisions 18-21); the old admin.html page is retired.
  * - Fill Log settings: each customer's Tank Size SF/BD, Gas Part Number and Fill box location
  *   (account_fill_log_profile), the fields the Fill Log prints; drivers can change them on the Fill Log too. */
 (() => {
@@ -17,13 +18,13 @@
   const stamp = (iso) => (iso ? `${localDate(new Date(iso))} ${nowHHMM(new Date(iso))}` : "");
   const newPassword = () => { const C = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"; return [...crypto.getRandomValues(new Uint32Array(14))].map((v) => C[v % C.length]).join(""); };
 
-  // js/admin.js (the calls and rules of admin.html) is loaded only when an Admin opens Users or Fill Log
+  // js/admin.js (the account calls and rules) is loaded only when an Admin opens Users or Fill Log
   // settings, so the other pages never carry it (loaded up front it slowed every page down).
   let adminJs = null;
   const needAdmin = () => (adminJs ||= new Promise((resolve, reject) => {
     if (window.TDG_ADMIN) return resolve();
     const s = document.createElement("script");
-    s.src = "./js/admin.js?v=3";
+    s.src = "./js/admin.js?v=4";
     s.onload = () => (window.TDG_ADMIN ? resolve() : reject(new Error("The admin tools did not load.")));
     s.onerror = () => { adminJs = null; reject(new Error("The admin tools did not load. Check the connection and try again.")); };
     document.head.appendChild(s);
@@ -76,6 +77,8 @@
       <p class="w-sub num" style="margin:-8px 0 14px">Signs in with Driver Number ${esc(x.driverNumber)} · account since ${esc((x.createdAt || "").slice(0, 10))}</p>
       <div class="w-form">
         <div class="w-field"><label for="wuName">Name</label><input class="input" id="wuName" maxlength="60" value="${esc(x.displayName)}"></div>
+        <div class="w-field"><label for="wuDn">Driver Number (sign-in)</label><input class="input num" id="wuDn" value="${esc(x.driverNumber)}" autocomplete="off" aria-describedby="wuDnHint"></div>
+        <p class="w-note" id="wuDnHint" style="margin-top:-6px">Changing it: ${esc((x.displayName || x.driverNumber).split(" ")[0])} signs in with the new number. Reports already made keep the number they were made with.</p>
         <div class="w-two">
           <div class="w-field"><label for="wuRole">Role</label><select class="select" id="wuRole" ${last ? 'disabled aria-describedby="wuLast"' : ""}>${A().ROLES.map(([k, l]) => `<option value="${k}" ${k === x.role ? "selected" : ""}>${l}</option>`).join("")}</select></div>
           <div class="w-field"><label for="wuTruck">Default truck</label><input class="input num" id="wuTruck" value="${esc(x.vehicleNo)}"></div>
@@ -97,11 +100,30 @@
     try {
       await A().Api.update(x.id, { ...x, password: "", ...patch, expectedUpdatedAt: x.updatedAt });
     } catch (error) {
-      return fail("Not saved", error);
+      fail("Not saved", error);
+      return false;
     }
     us().list = null;
     await loadUsers();
     if (okTitle) App.showResult(true, okTitle, "Saved to Supabase.", detail || "");
+    return true;
+  }
+  // Decisions 18-21: a new Driver Number is checked like Add user's, then confirmed; records keep the old one.
+  function confirmDriverNumber(x, dn, patch) {
+    const old = x.driverNumber, first = esc((x.displayName || old).split(" ")[0]);
+    us().dnPending = { id: x.id, dn, patch };
+    App.openSheet({
+      title: `Change ${esc(x.displayName || old)}'s Driver Number?`,
+      body: `<p class="num" style="font-size:22px;font-weight:700;margin:0">${esc(old)} → ${esc(dn)}</p>
+        <ul style="margin:0;padding-left:18px;display:grid;gap:6px">
+          <li>${first} signs in with <b class="num">${esc(dn)}</b> from now on. The password stays the same.</li>
+          <li>Reports and records already made keep <b class="num">${esc(old)}</b>. New ones use <b class="num">${esc(dn)}</b>.</li>
+          <li>The app picks up <b class="num">${esc(dn)}</b> the next time it opens with internet. No need to sign out.</li>
+          <li><b class="num">${esc(old)}</b> becomes free and can be given to someone else.</li>
+        </ul>
+        <p class="hint">Best done after ${first}'s Check-out: a day already started keeps ${esc(old)} on its report.</p>`,
+      footer: `<button class="btn btn-outline" data-action="sheetCancel">Cancel</button><button class="btn btn-primary" data-action="wUserDnGo">Change to ${esc(dn)}</button>`,
+    });
   }
 
   function openAdd() {
@@ -172,8 +194,25 @@
     wNewPw: (d) => { const i = $("#" + d.for); if (i) i.value = newPassword(); },
     wUserSave: async () => {
       const x = picked(), v = (id) => $("#" + id).value.trim();
-      await update(x, { displayName: v("wuName"), role: onlyAdmin(x) ? x.role : v("wuRole"), vehicleNo: v("wuTruck"), email: v("wuEmail"), phone: v("wuPhone") });
-      us().saved = `Saved at ${nowHHMM()}`;
+      const patch = { displayName: v("wuName"), role: onlyAdmin(x) ? x.role : v("wuRole"), vehicleNo: v("wuTruck"), email: v("wuEmail"), phone: v("wuPhone") };
+      const dn = v("wuDn").toLowerCase();
+      if (dn !== x.driverNumber) {
+        const taken = us().list.find((y) => y.id !== x.id && y.driverNumber === dn);
+        const why = !A().Rules.driverNumber(dn) ? "Driver Number: 2 to 32 letters, digits, dots, dashes or underscores."
+          : taken ? `${dn} is already ${taken.displayName || "someone"}'s Driver Number.` : "";
+        if (why) return App.showResult(false, "Not saved", why, "Nothing was changed.");
+        return confirmDriverNumber(x, dn, patch);
+      }
+      if (await update(x, patch)) us().saved = `Saved at ${nowHHMM()}`;
+      App.render();
+    },
+    wUserDnGo: async () => {
+      const { id, dn, patch } = us().dnPending || {}, x = us().list.find((y) => y.id === id);
+      us().dnPending = null;
+      App.closeSheet(false);
+      if (!x) return;
+      const old = x.driverNumber;
+      if (await update(x, { ...patch, driverNumber: dn }, "Driver Number changed", `${x.displayName || dn} signs in with ${dn} from now on. Reports already made keep ${old}.`)) us().saved = `Driver Number changed to ${dn} at ${nowHHMM()}`;
       App.render();
     },
     wUserReset: openReset,

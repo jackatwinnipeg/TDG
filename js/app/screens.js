@@ -200,8 +200,6 @@
   }
   App.onInput.dSearch = (t) => { App.S.dQuery = t.value; App.$("#dList").innerHTML = renderDeliveryList(); };
   App.ACTIONS.vfilter = (d) => { App.S.dFilter = d.v; App.render(); };
-  // Admin tools open for admin accounts only (the page checks the role again).
-  App.ACTIONS.openAdmin = () => { window.location.href = "./admin.html"; };
 
   /* ----- More ----- */
   function renderMore() {
@@ -215,7 +213,6 @@
         <div><div style="font-weight:750;font-size:18px">${esc(name)}</div><div class="muted">${App.ROLE_LABEL[S.role] || S.role}${App.canRecord() ? ` #${esc(sess.driverNumber)}` : ""}</div></div>
       </section>
       <div class="menu">
-        ${S.role === "admin" && !App.inApp && !App.web ? `<button class="menu-item" data-action="openAdmin"><span class="ic">${icon("list")}</span><span class="grow">Admin<div class="small muted">Users and roles</div></span>${icon("chev", 18)}</button>` : ""}
         ${!App.web && App.canAddCustomer() && !App.tabsFor().includes("customers") ? `<button class="menu-item" data-action="tab" data-screen="customers"><span class="ic">${icon("customers")}</span><span class="grow">Customers<div class="small muted">${App.canEditCustomer() ? "Customers and reload plants" : "Find and add customers"}</div></span>${icon("chev", 18)}</button>` : ""}
         ${!App.web && App.canSendLists() ? `<button class="menu-item" data-action="tab" data-screen="deliveryLists"><span class="ic">${icon("list")}</span><span class="grow">Delivery Lists<div class="small muted">Send a driver next week's list</div></span>${icon("chev", 18)}</button>` : ""}
         <button class="menu-item" data-action="changePassword"><span class="ic">${icon("key")}</span><span class="grow">Change Password</span>${icon("chev", 18)}</button>
