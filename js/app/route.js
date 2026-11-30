@@ -658,6 +658,7 @@
     if (!dayStops(plan, from).length) plan.dates = plan.dates.filter((x) => x !== from);
     const detail = `${weekday(from)}'s route is now on ${dayLabel(to)}.${coming.length ? ` ${weekday(to)}'s route is now on ${dayLabel(from)}.` : ""}`;
     if (owner === "me") R().day = to;
+    if (owner === "next") R().nextDay = to;
     if (owner === "draft") { App.render(); return App.snackbar(detail); }
     await save(owner, plan, "Route day changed", detail);
   }
@@ -1172,7 +1173,7 @@
   Object.assign(App.ACTIONS, {
     cancelPlanning: () => App.routePlanner?.cancel(),
     routeTab: (d) => { R().tab = d.tab; R().editOrder = null; if (d.tab === "team") App.routeTeam.load(); App.render(); },
-    routeDay: (d) => { if (d.owner === "me") R().day = d.date; else R().teamDay = d.date; R().editOrder = null; App.render(); },
+    routeDay: (d) => { R()[d.owner === "me" ? "day" : d.owner === "next" ? "nextDay" : "teamDay"] = d.date; R().editOrder = null; App.render(); },
     routeMode: (d) => { R().mode = d.mode; App.render(); },
     openRouteToday: () => { R().tab = "mine"; R().day = today(); R().mode = "list"; App.go("route"); },
     stopTap: openStop,
