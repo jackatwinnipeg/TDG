@@ -125,7 +125,8 @@
       d.segments.push(App.day.newSegment(d.vehicle, { checkInTime: time, checkInAt: at, startKm: km, product }));
       App.day.saveLocal();
     } catch (error) { return saveFailed(error); }
-    await upload("Checked in", `${d.vehicle} at ${time} · Start KM ${fmtN(km)}`, "Check-in not uploaded");
+    // Then the weather for the next 8 hours (WEATHER_PROPOSAL.md), once the result is closed.
+    await upload("Checked in", `${d.vehicle} at ${time} · Start KM ${fmtN(km)}`, "Check-in not uploaded", () => App.weather.check({ told: true }));
   }
 
   // Decision 4: the product can be changed (or chosen, for a check-in from before this version) until Check-out.

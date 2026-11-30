@@ -168,7 +168,8 @@
     document.querySelectorAll("#sheet .sheet-f .btn").forEach((b) => { b.disabled = busy; });
   }
 
-  function showResult(ok, title, msg, detail = "", onClose = null) {
+  // extra: one more button beside OK (the weather alert's "hear again").
+  function showResult(ok, title, msg, detail = "", onClose = null, extra = "") {
     const wrap = $("#dlgWrap");
     App.S.dialog = { onClose };
     wrap.innerHTML = `
@@ -179,10 +180,10 @@
           <p id="dlgM">${esc(msg)}</p>
         </div>
         <div class="dlg-body">${detail ? esc(detail) : ""}</div>
-        <div class="dlg-f"><button class="btn ${ok ? "btn-ok" : "btn-bad"} lg" data-action="dlgOk">OK</button></div>
+        <div class="dlg-f">${extra}<button class="btn ${ok ? "btn-ok" : "btn-bad"} lg" data-action="dlgOk">OK</button></div>
       </div>`;
     wrap.classList.add("show");
-    $(".dlg-f .btn", wrap).focus();
+    $('[data-action="dlgOk"]', wrap).focus();
   }
   function showConfirm({ title, msg, okText, danger = false, onOk, cancelText = "Cancel", onCancel = null }) {
     const wrap = $("#dlgWrap");

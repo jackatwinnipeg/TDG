@@ -5,7 +5,7 @@
   "use strict";
   const App = (window.TDG_APP = window.TDG_APP || {});
 
-  App.VERSION = "1.1.8";
+  App.VERSION = "1.1.9";
   // Where the app looks for a newer APK (android.json beside it, ANDROID_APP_PROPOSAL.md 3.7).
   // Set in js/supabaseConfig.js (test builds for the local server write their own); empty: no check.
   App.UPDATE_URL = window.TDG_UPDATE_URL || "";
@@ -111,6 +111,7 @@
     print: '<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>',
     image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 17-5-5-9 8"/>',
     zoom: '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2M11 8.5v5M8.5 11h5"/>',
+    speaker: '<path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18 6.5a7.5 7.5 0 0 1 0 11"/>',
   };
   const icon = (name, size = 22) =>
     `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
