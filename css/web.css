@@ -130,6 +130,11 @@ html.web .w-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1f
 html.web .w-grid.top { align-items: start; }
 html.web .w-panel { min-width: 0; padding: 20px; border: 1px solid var(--w-border); border-radius: 8px; background: #ffffff; }
 html.web .w-panel.col { display: flex; flex-direction: column; }
+/* beside a long list: stays in view while the list scrolls; scrolls inside itself when the window is shorter than it */
+@media (min-width: 1101px) {
+  html.web .w-panel.follow { position: sticky; top: 0; max-height: calc(100dvh - 96px); overflow-y: auto; }
+  html.web .w-panel.follow > * { flex: none; }
+}
 html.web .w-panel > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 24px; margin-bottom: 16px; }
 html.web .w-h { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; min-width: 0; }
 html.web .w-h h2 { margin: 0; font-size: 16px; line-height: 1.3; font-weight: 600; }
