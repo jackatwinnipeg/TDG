@@ -1,6 +1,6 @@
 /* Website Customers (mockups/web-v1): the province's customers as a table with the picked one beside it
  * (its place on the map, Fill Log, and Edit / Delete for Supervisor, Manager and Admin), then the reload
- * plants and the drivers' recent position changes. Search, scope, forms, CSV import and plants are the
+ * plants and the recent position changes. Search, scope, forms, CSV import and plants are the
  * app's own (js/app/customers.js). */
 (() => {
   "use strict";
@@ -50,7 +50,7 @@
       <p class="w-sub num" style="margin:-8px 0 12px">${esc(x.accountNumber)} · ${esc(K().where(x) || "No address")}</p>
       <dl class="w-kv w-kv3"><div><dt>Province</dt><dd>${esc(x.province || "—")}</dd></div><div><dt>Route</dt><dd>${esc(x.route || "—")}</dd></div><div><dt>Map</dt><dd>${x.lat != null ? "Placed" : "—"}</dd></div></dl>
       ${x.lat != null ? `<div class="w-pointmap" id="wCustMap" role="img" aria-label="Where ${esc(x.accountName)} is on the map"></div>`
-        : `<div class="w-notice">No map position yet. Routes look it up from the address; a driver can set it on the map.</div>`}
+        : `<div class="w-notice">No map position yet. Routes look it up from the address; ${edit ? "set it in Edit, or a driver can set it on the map." : "a driver can set it on the map."}</div>`}
       <div class="w-foot w-actions-row"><button class="btn btn-outline" data-action="webFillLog" data-id="${esc(x.id)}">${icon("file", 16)} Fill Log</button>
         ${edit ? `<button class="btn btn-outline" data-action="custEdit" data-id="${esc(x.id)}">${icon("edit", 16)} Edit</button><button class="btn btn-outline w-danger" data-action="custDelete" data-id="${esc(x.id)}">${icon("trash", 16)} Delete</button>` : ""}</div>`,
       { span: 4, cls: "col" });
@@ -81,7 +81,7 @@
       </div>
       ${edit ? `<div class="w-grid top" style="margin-top:16px">
         ${W.panel("wPlH", "Reload plants", "", `<div class="w-appbox">${K().plantsHtml()}</div>`, { span: 6 })}
-        ${W.panel("wPosH", "Position changes by drivers", "", `<div class="w-appbox">${K().positionsHtml() || '<p class="w-note">No position changes waiting.</p>'}</div>`, { span: 6 })}
+        ${W.panel("wPosH", "Recent position changes", "", `<div class="w-appbox">${K().positionsHtml() || '<p class="w-note">No position changes waiting.</p>'}</div>`, { span: 6 })}
       </div>` : ""}`;
   }
 

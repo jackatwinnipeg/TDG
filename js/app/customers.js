@@ -129,8 +129,12 @@
   // x: the customer to edit; prefill: a new customer's details (Add to customers from a delivery
   // list, ROLES_PROPOSAL.md decision 14; from a picture of a list, ROUTE_PROPOSAL.md decision 39,
   // with its note and the picture above each field) and onSaved, called with the saved customer.
+  // posText: the coordinates typed so far, when the map check went back to the form.
   let onSaved = null;
-  function openForm(x = null, prefill = null, saved = null) {
+  const posOf = (x) => (x?.lat != null ? `${x.lat.toFixed(6)}, ${x.lng.toFixed(6)}` : "");
+  const posHint = (x) => (x.lat == null ? "No position yet: routes look it up from the address."
+    : x.geoSource === "manual" ? "Set by hand: it stays when the address changes. Clear the box to look it up from the address again." : "Found from the address.");
+  function openForm(x = null, prefill = null, saved = null, posText = null) {
     onSaved = saved;
     const v = x || prefill || null;
     const p = v?.province || (x ? "" : prov());
@@ -146,9 +150,11 @@
         <div class="field"><label class="label" for="cuAddr">Address *</label>${pic("accountAddress")}<input class="input" id="cuAddr" value="${esc(v?.accountAddress || "")}" autocomplete="off"></div>
         <div class="field"><label class="label" for="cuCity">City *</label>${pic("city")}<input class="input" id="cuCity" value="${esc(v ? v.city : S().loc?.city || "")}" autocomplete="off"></div>
         <div class="field"><label class="label" for="cuProv">Province *</label><select class="select" id="cuProv">${p ? "" : `<option value="" selected>Choose…</option>`}${App.location.PROVINCES.map(([k, n]) => `<option value="${k}" ${k === p ? "selected" : ""}>${k} · ${esc(n)}</option>`).join("")}</select></div>
-        <div class="field"><label class="label" for="cuRoute">Route *</label><select class="select" id="cuRoute">${route ? "" : `<option value="" selected>Choose…</option>`}${routes.map(([k, n]) => `<option value="${esc(k)}" ${k === route ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></div>`,
+        <div class="field"><label class="label" for="cuRoute">Route *</label><select class="select" id="cuRoute">${route ? "" : `<option value="" selected>Choose…</option>`}${routes.map(([k, n]) => `<option value="${esc(k)}" ${k === route ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></div>
+        ${x ? `<div class="field"><label class="label" for="cuPos">Map coordinates</label><input class="input" id="cuPos" value="${esc(posText ?? posOf(x))}" placeholder="e.g. 51.14665, -100.04958" autocomplete="off" aria-describedby="cuPosHint">
+          <p class="hint" id="cuPosHint">${posHint(x)} In Google Maps, press and hold the fill box (satellite view helps) to copy its coordinates.</p></div>` : ""}`,
       footer: `<button class="btn btn-outline" data-action="sheetCancel">Cancel</button><button class="btn btn-primary" data-action="custSave">Save</button>`,
-      data: { id: x?.id || null },
+      data: { id: x?.id || null, x },
     });
   }
 
@@ -161,12 +167,31 @@
     if (c.allList) c.allList = [...c.allList.filter((x) => x.id !== cust.id), cust];
   }
 
+  // Map coordinates (ROUTE_PROPOSAL.md decisions 71-72): new ones are shown on the map first; an
+  // emptied box takes the position off, which is asked first (it cannot be changed back).
   async function saveCustomer() {
-    const id = S().sheet.data.id;
+    const { id, x } = S().sheet.data;
     const f = { acc: $("#cuAcc").value.trim(), name: $("#cuName").value.trim(), addr: $("#cuAddr").value.trim(), city: $("#cuCity").value.trim(), prov: $("#cuProv").value, route: $("#cuRoute").value };
     if (!f.acc || !f.name || !f.addr || !f.city || !f.prov || !f.route) return App.sheetErr("Fill in all fields marked *.");
     if (!id && plantCode(f.acc)) return App.sheetErr("Numbers 000–099 are reload plant codes. Use the customer's account number.");
     const row = { account_name: f.name, account_address: f.addr, city: f.city, province: f.prov, route: f.route };
+    const pos = x ? $("#cuPos").value.trim() : "";
+    if (pos === posOf(x)) return saveDetails(id, f, row);
+    if (!pos) {
+      return App.showConfirm({
+        title: "Remove the map position?", okText: "Remove and save", danger: true,
+        msg: `${f.name} is looked up from the address at the next planning. This cannot be changed back.`,
+        onOk: () => saveDetails(id, f, { ...row, lat: null, lng: null, geo_source: "", geo_address: "", curb_bearing: null, curb_for: "" }, "Position removed."),
+      });
+    }
+    const err = App.route.confirmCoords(pos, {
+      title: `Position · ${esc(f.name)}`, note: "It is used by every driver; the change is logged.",
+      save: (p) => saveDetails(id, f, row, "Position saved. Routes already planned take it with Re-plan.", p),
+      back: () => openForm({ ...x, accountName: f.name, accountAddress: f.addr, city: f.city, province: f.prov, route: f.route }, null, null, pos),
+    });
+    if (err) App.sheetErr(err);
+  }
+  async function saveDetails(id, f, row, posDone = "", newPos = null) {
     App.sheetBusy(true);
     let data;
     try {
@@ -185,12 +210,21 @@
       App.sheetBusy(false);
       return App.sheetErr(`Not saved: ${reason(error)}`);
     }
+    stored(App.data.toCustomer(data));
+    // After the details: the position is kept with the new address.
+    if (newPos) {
+      try { ({ data } = await App.data.call(sb().rpc("tdg_customer_set_position", { p_customer_id: id, p_lat: newPos.lat, p_lng: newPos.lng }))); } catch (error) {
+        App.sheetBusy(false);
+        return App.sheetErr(`The details are saved, the position is not: ${reason(error)}`);
+      }
+      cs().posLog = null;
+      stored(App.data.toCustomer(data));
+    }
     const cust = App.data.toCustomer(data);
-    stored(cust);
     App.closeSheet(false);
     const done = onSaved;
     onSaved = null;
-    App.showResult(true, id ? "Customer updated" : "Customer added", "Saved to Supabase.", `${f.name} · ${f.addr}, ${f.city} · ${f.prov} · ${f.route}`, done ? () => done(cust) : null);
+    App.showResult(true, id ? "Customer updated" : "Customer added", "Saved to Supabase.", `${f.name} · ${f.addr}, ${f.city} · ${f.prov} · ${f.route}${posDone ? `. ${posDone}` : ""}`, done ? () => done(cust) : null);
     App.render();
   }
 
