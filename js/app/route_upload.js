@@ -452,6 +452,8 @@
     try {
     const dates = p.dates.filter((d) => d >= RT().today() && (!u || u.dates.has(d) || p.stops.some((s) => s.date === d && s.status === "pending")));
     const pend = p.stops.filter((s) => s.status === "pending");
+    await App.syncRegion(); // customers' positions changed since the last download
+    RT().takeManualPos(pend);
     await RT().ensureCosts([p.start, p.end, ...pend]);
     await RT().planDates(p, dates, pend);
     if (R().draft !== original || JSON.stringify(original) !== snapshot) throw new Error("The route changed while planning. Please try again.");

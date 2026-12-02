@@ -162,6 +162,10 @@
     const k = P().normAcc(acc);
     return k ? App.data.cachedCustomers().find((c) => P().normAcc(c.accountNumber) === k) || null : null;
   };
+  // A position set by hand counts for stops planned before it too, at the customer's own address
+  // (decision 73); a stop at the list's address keeps its own (decision 68).
+  const manualPos = (s) => { const c = findCustomer(s.acc); return c && c.lat != null && c.geoSource === "manual" && P().sameAddress(s.addr, c.accountAddress) ? { lat: c.lat, lng: c.lng } : null; };
+  const takeManualPos = (stops) => stops.forEach((s) => { if (s.status === "pending") Object.assign(s, manualPos(s)); });
   // A stop's curb bearing, while it is the one for the customer's current position (decisions 49–50).
   const curbOf = (s) => { const c = findCustomer(s.acc); return c && c.lat != null && posKey(s) === posKey(c) && c.curbFor === posKey(c) ? c.curb : null; };
 
@@ -558,7 +562,8 @@
   function navigate(d) {
     const s = findStop("me", d.id);
     if (!s) return;
-    const dest = s.lat != null && findCustomer(s.acc)?.geoSource === "manual" ? `${s.lat},${s.lng}` : [s.addr, s.city].filter(Boolean).join(", ");
+    const p = manualPos(s) || (s.lat != null && findCustomer(s.acc)?.geoSource === "manual" ? s : null);
+    const dest = p ? `${p.lat},${p.lng}` : [s.addr, s.city].filter(Boolean).join(", ");
     App.native.openExternal(`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}&travelmode=driving`);
   }
 
@@ -745,6 +750,8 @@
     plan = JSON.parse(snapshot);
     planning.begin();
     try {
+    await App.syncRegion(); // customers' positions changed since the last download
+    takeManualPos(plan.stops);
     const day = today(), later = plan.dates.filter((x) => x > day), hasToday = plan.dates.includes(day);
     const laterStops = plan.stops.filter((s) => s.status === "pending" && s.date > day);
     await ensureCosts([plan.start, plan.end, ...activeStops(plan)]);
@@ -1188,7 +1195,8 @@
   // Coordinates typed by hand are shown on the street map first; saved only after "Save this position".
   // Returns the reason they cannot be used, or "" when the map is shown.
   let pendingPos = null;
-  function confirmCoords(text, { title, note, save }) {
+  // back: called when the map is left without saving (the form it came from opens again).
+  function confirmCoords(text, { title, note, save, back = null }) {
     text = String(text || "").trim();
     const p = P().coordsOf(text);
     if (!p) return text ? "Write the coordinates as two numbers with decimals, e.g. 51.14665, -100.04958." : "Paste or type the coordinates first.";
@@ -1200,7 +1208,8 @@
       body: `<div class="map-wrap" id="${id}" role="img" aria-label="The coordinates on the map"></div>
         <p class="num" style="margin:10px 0 4px"><b>${p.lat.toFixed(6)}, ${p.lng.toFixed(6)}</b></p>
         <p class="muted small" style="margin:0">Check that the dot is on the customer's fill box. ${esc(note)}</p>`,
-      footer: `<button class="btn btn-outline" data-action="sheetCancel">Cancel</button><button class="btn btn-primary" data-action="savePosCoords">Save this position</button>`,
+      footer: `<button class="btn btn-outline" data-action="sheetCancel">${back ? "Back" : "Cancel"}</button><button class="btn btn-primary" data-action="savePosCoords">Save this position</button>`,
+      onCancel: back,
     });
     queueMicrotask(() => mountMap(id, { layers: [{ color: "#005591", stops: [{ s: p, n: "" }] }] }));
     return "";
@@ -1255,6 +1264,6 @@
     assign, renumber, ensureDate, dayColor, curPos, costTable, ensureCosts, locateCustomers, geocodeText, findCustomer, routeFn,
     load, refresh, persist, commit, uploaded, afterDelivery, untick, isCallIn, todayCard, offDutyLine, offDuty, planDates,
     reorderToday, insertCheapest, placeStop, planning, ESTIMATED, serviceDown, deleteBtn, dragOn, dropAttrs, dragAttrs, routeMap, stopList, dayChips, routeSum, planningInfo, legs, fmtKm, fmtDur, srcChips, planFor, canEditOthers, reason, replanWaiting,
-    noticeHtml, canChangeDay, changeDayBtn, confirmReplan, confirmCoords,
+    noticeHtml, canChangeDay, changeDayBtn, confirmReplan, confirmCoords, takeManualPos,
   };
 })();
