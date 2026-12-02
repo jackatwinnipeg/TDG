@@ -242,6 +242,11 @@ button { cursor: pointer; }
 .emg-toggle.on { border-color: var(--bad); background: var(--bad-soft); }
 .emg-toggle.on .sw { background: var(--bad); }
 .emg-toggle.on .sw::after { transform: translateX(18px); }
+.emg-toggle.ci .ic { color: var(--brand); }
+.emg-toggle.ci.on { border-color: var(--brand); background: var(--brand-soft); }
+.emg-toggle.ci.on .sw { background: var(--brand); }
+.ci-why { display: flex; align-items: center; gap: 4px; margin-top: 3px; font-size: 12px; font-weight: 700; color: var(--brand-strong); }
+.ci-why[hidden] { display: none; }
 /* report previews: the website's pages in a frame, scaled to fit */
 .pdf-tools { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
 .pdf-pages { display: flex; flex-direction: column; gap: 12px; overflow: auto; background: #d9dde2; border-radius: 10px; padding: 8px; }

@@ -537,16 +537,33 @@
   }
 
   /* ---------------- Add / Edit / Delete Delivery ---------------- */
-  function emgToggleHtml(on) {
-    return `<button type="button" class="emg-toggle ${on ? "on" : ""}" id="emgToggle" data-action="toggleEmg" aria-pressed="${on}">
-      <span class="ic">${icon("siren", 22)}</span>
-      <span class="grow"><b>Emergency Charge</b><span class="small muted" style="display:block">Marks this as an emergency delivery. Shown in Deliveries and on the TDG report.</span></span>
+  function toggleHtml(id, action, cls, ic, title, sub, on, extra = "") {
+    return `<button type="button" class="emg-toggle ${cls} ${on ? "on" : ""}" id="${id}" data-action="${action}" aria-pressed="${on}">
+      <span class="ic">${icon(ic, 22)}</span>
+      <span class="grow"><b>${title}</b><span class="small muted" style="display:block">${sub}</span>${extra}</span>
       <span class="sw" aria-hidden="true"></span></button>`;
   }
-  function setEmg(on) {
-    S().addEmg = on;
-    const b = $("#emgToggle");
+  const emgToggleHtml = (on) => toggleHtml("emgToggle", "toggleEmg", "", "siren", "Emergency Charge", "Marks this as an emergency delivery. Shown in Deliveries and on the TDG report.", on);
+  // Call-In Delivery (ROUTE_PROPOSAL.md decisions 69-70): the driver marks a delivery the customer called in for.
+  const ciToggleHtml = (on) => toggleHtml("ciToggle", "toggleCi", "ci", "callin", "Call-In Delivery", "The customer called in for this delivery. Shown as CALL-IN in Deliveries and History.", on,
+    `<span class="ci-why" hidden>${icon("route", 13)} On: a Call-in stop on today's route</span>`);
+  function setFlag(id, on) {
+    const b = $("#" + id);
     if (b) { b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); }
+  }
+  function setEmg(on) { S().addEmg = on; setFlag("emgToggle", on); }
+  // auto: on because the customer is a pending Call-in stop on today's route.
+  function setCi(on, auto = false) {
+    S().addCi = on;
+    setFlag("ciToggle", on);
+    const why = $("#ciToggle .ci-why");
+    if (why) why.hidden = !auto;
+  }
+  // Call-In follows the customer until the driver flips the switch.
+  function autoCi() {
+    if (S().addCiTouched) return;
+    const on = !!App.route.isCallIn($("#fAcc").value.trim(), S().addStop);
+    setCi(on, on);
   }
 
   // draft: what was typed before, when the sheet opens again after a Reload.
@@ -556,6 +573,7 @@
     if (!needBalance()) return;
     S().addArrival = draft?.arrival || null;
     S().addEmg = !!draft?.emergency;
+    S().addCiTouched = !!draft?.ciTouched;
     S().addStop = draft?.stopId || null; // started from a route stop: it is ticked when saved
     App.openSheet({
       title: "Add Delivery",
@@ -578,6 +596,7 @@
           <button class="btn btn-ok" id="btnArrive" data-action="confirmArrive">Confirm Arrive</button>
           <span class="num" id="arriveText"><span class="muted">Arrival time: —</span></span>
         </div>
+        ${ciToggleHtml(false)}
         ${emgToggleHtml(false)}
         <div class="field"><label class="label" for="fLbs">Delivered (lbs) *</label><input class="input num" id="fLbs" type="text" inputmode="numeric" data-num="int" autocomplete="off" placeholder="e.g. 2400"><p class="hint">Could not deliver? Enter 0 and write the reason in Notes.</p></div>
         <div class="field"><label class="label" for="fNote">Notes (optional)</label><textarea class="textarea" id="fNote" placeholder="e.g. unsafe working conditions, customer complaints"></textarea></div>`,
@@ -590,6 +609,7 @@
       if (draft.arrival) $("#arriveText").innerHTML = `<b>Arrived ${esc(draft.arrival)}</b>`;
       if (draft.name) showArrive();
     }
+    if (S().addCiTouched) setCi(!!draft.callIn); else autoCi();
   }
 
   // With the customer filled in, Confirm Arrive is next: close the keyboard and scroll the sheet to it.
@@ -602,9 +622,10 @@
   const readAddDraft = () => ({
     acc: $("#fAcc").value.trim(), route: $("#fRoute").value.trim(), name: $("#fName").value.trim(), addr: $("#fAddr").value.trim(),
     city: $("#fCity").value.trim(), lbs: $("#fLbs").value.trim(), note: $("#fNote").value.trim(), emergency: S().addEmg, arrival: S().addArrival,
-    stopId: S().addStop,
+    stopId: S().addStop, callIn: S().addCi, ciTouched: S().addCiTouched,
   });
 
+  App.onInput.fAcc = autoCi;
   App.onInput.custSearch = (t) => { const box = $("#custResults"); if (box) box.innerHTML = App.customers.resultsHtml(t.value, "custResults", "pickCust", "Fill in the fields below."); };
 
   function pickCust(i) {
@@ -614,6 +635,7 @@
     $("#fCity").value = c.city; $("#fRoute").value = c.route;
     $("#custSearch").value = c.accountName;
     $("#custResults").innerHTML = "";
+    autoCi();
     showArrive();
   }
 
@@ -646,7 +668,7 @@
     const rec = App.day.buildDelivery({
       customer: { accountNumber: draft.acc, accountName: draft.name, accountAddress: draft.addr, city: draft.city, route: draft.route },
       arrivalTime: draft.arrival || nowHHMM(), lbs, notes: draft.note, emergency: draft.emergency,
-      callIn: App.route.isCallIn(draft.acc, draft.stopId),
+      callIn: draft.callIn,
     });
     try { App.day.addRecord(rec); } catch (error) { App.closeSheet(false); return saveFailed(error); }
     App.closeSheet(false);
@@ -660,6 +682,7 @@
     const r = findRecord(id);
     if (!r) return;
     S().addEmg = !!r.emergency;
+    S().addCi = !!r.callIn;
     App.openSheet({
       title: "Edit Delivery",
       body: `
@@ -667,6 +690,7 @@
           <b style="display:block">${esc(r.accountName)}</b><div class="small muted">${esc([r.accountAddress, r.accountCity].filter(Boolean).join(", "))}</div>
           <div class="small muted num">Arrived ${esc(r.arrivalTime)} · ${esc(r.vehicleNo)}${r.accountNumber ? ` · Acc ${esc(r.accountNumber)}` : ""}</div>
         </div>
+        ${ciToggleHtml(!!r.callIn)}
         ${emgToggleHtml(!!r.emergency)}
         <div class="field"><label class="label" for="eLbs">Delivered (lbs) *</label><input class="input num" id="eLbs" type="text" inputmode="numeric" data-num="int" autocomplete="off" value="${esc(r.deliveredVolume)}"></div>
         <div class="field"><label class="label" for="eNote">Notes</label><textarea class="textarea" id="eNote">${esc(r.notes)}</textarea></div>`,
@@ -681,7 +705,7 @@
     if (!(lbs >= 0) || !Number.isInteger(lbs)) return App.sheetErr("Enter the delivered volume (0 if nothing was delivered).");
     if (r.synced && !r.serverUpdatedAt) return App.sheetErr("Refresh before editing this record.");
     try {
-      App.day.changeRecord(r, { deliveredVolume: lbs, notes: $("#eNote").value.trim(), emergency: S().addEmg });
+      App.day.changeRecord(r, { deliveredVolume: lbs, notes: $("#eNote").value.trim(), emergency: S().addEmg, callIn: S().addCi });
       if (lbs === 0) App.route.untick(r);
     } catch (error) { App.closeSheet(false); return saveFailed(error); }
     App.closeSheet(false);
@@ -800,6 +824,7 @@
     adjust: openAdjust, confirmAdjust,
     addDelivery: () => openAdd(), confirmAdd, confirmArrive,
     toggleEmg: () => setEmg(!S().addEmg),
+    toggleCi: () => { S().addCiTouched = true; setCi(!S().addCi); },
     pickCust: (d) => pickCust(Number(d.i)),
     editRecord: (d) => openEdit(d.id), saveEdit, deleteRecord,
     syncNow, signOut,

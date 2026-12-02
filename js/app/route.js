@@ -322,7 +322,7 @@
     queueTick(s, { status: "done", done_at: s.doneAt, done_record: s.doneRecord, plan_date: s.date, seq: s.seq, deliver_next: false });
     return from !== day ? `Route stop ticked. It was planned for ${dayLabel(from)} and is taken off that day.` : "Route stop ticked.";
   }
-  // A delivery for a Call-In Delivery stop is marked Call-in; Emergency Charge stays the driver's choice (decision 65).
+  // A pending Call-In Delivery stop turns the Call-In switch on (decisions 64, 69); Emergency Charge stays the driver's choice (decision 65).
   const isCallIn = (acc, stopId) => stopFor(acc, stopId)?.src === "emergency";
 
   /* ---------------- map: the stops on OpenStreetMap streets (Leaflet, owner's decision 2026-10-28) ---------------- */
