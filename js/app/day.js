@@ -153,7 +153,7 @@
     d.clientRecordId = uuid();
     // Emergency Charge (ROUTE_PROPOSAL.md decisions 27-28): kept in raw; the old site ignores it.
     if (emergency) d.emergency = true;
-    if (callIn) d.callIn = true; // for a Call-In Delivery stop (decision 64); also kept in raw
+    if (callIn) d.callIn = true; // Call-In Delivery switch (decisions 64, 69-70); also kept in raw
     const after = App.data.computeRemaining(openingFor(S().day.vehicle).kg, [...contextRecords(), d]);
     d.remainingVolume = after.remainingExactKg;
     return d;
@@ -205,6 +205,7 @@
       // A record made on this phone has no raw copy yet: start from the raw its insert sent.
       const raw = { ...(rec.raw || App.data.recordRow(rec, ownerId()).raw), deliveredVolume: rec.deliveredVolume, notes: rec.notes || "" };
       if (rec.emergency) raw.emergency = true; else delete raw.emergency;
+      if (rec.callIn) raw.callIn = true; else delete raw.callIn;
       rec.raw = raw;
       rec.synced = false;
       const patch = { delivered_volume: rec.deliveredVolume, notes: rec.notes || "", raw };
