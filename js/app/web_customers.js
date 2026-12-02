@@ -53,7 +53,7 @@
         : `<div class="w-notice">No map position yet. Routes look it up from the address; ${edit ? "set it in Edit, or a driver can set it on the map." : "a driver can set it on the map."}</div>`}
       <div class="w-foot w-actions-row"><button class="btn btn-outline" data-action="webFillLog" data-id="${esc(x.id)}">${icon("file", 16)} Fill Log</button>
         ${edit ? `<button class="btn btn-outline" data-action="custEdit" data-id="${esc(x.id)}">${icon("edit", 16)} Edit</button><button class="btn btn-outline w-danger" data-action="custDelete" data-id="${esc(x.id)}">${icon("trash", 16)} Delete</button>` : ""}</div>`,
-      { span: 4, cls: "col" });
+      { span: 4, cls: "col follow" });
   }
 
   function customers() {
