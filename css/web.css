@@ -323,3 +323,22 @@ html.web .w-getapp:hover { background: var(--w-active); }
 @media (prefers-reduced-motion: reduce) {
   html.web *, html.web *::before, html.web *::after { transition-duration: 0.01ms !important; }
 }
+
+/* Upload delivery list (upload calendar, 2026-12-05): steps, the calendar beside the summary */
+html.web .w-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0 0 20px; padding: 0 0 16px; border-bottom: 1px solid var(--w-border); list-style: none; }
+html.web .w-steps li { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 14px; }
+html.web .w-steps li span { display: inline-grid; place-items: center; width: 26px; height: 26px; flex: none; border-radius: 50%; border: 1px solid var(--w-border); font-size: 12px; }
+html.web .w-steps li.done span { background: var(--w-pale); color: var(--w-frame); border-color: transparent; }
+html.web .w-steps li.on { color: var(--text); font-weight: 600; }
+html.web .w-steps li.on span { background: var(--w-frame); color: #ffffff; border-color: var(--w-frame); }
+html.web .w-stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+html.web .w-h3 { font-size: 14px; margin: 16px 0 8px; }
+html.web .w-weeknav { margin: 0 0 12px; }
+html.web .up-wcal .mcal { gap: 6px; }
+html.web .up-wcal .mcal button { min-height: 58px; border-radius: 6px; }
+html.web .up-wcal .mcal button b { font-size: 18px; }
+html.web .up-big b { color: var(--w-frame); }
+@media (max-width: 950px) {
+  html.web .up-wcal > * { grid-column: 1 / -1 !important; }
+  html.web .w-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
