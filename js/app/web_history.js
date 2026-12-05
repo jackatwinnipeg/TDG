@@ -50,7 +50,7 @@
   }
 
   // Gas Part Numbers (account_fill_log_profile), fetched again with each History load. A customer
-  // without a row gets CD BEVBULK, as the Fill Log prints; nothing shows until they are in.
+  // without one shows —, as in the Customers detail (owner, 2026-12-04); nothing shows until they are in.
   const gps = { map: null, for: null };
   async function loadParts(data) {
     gps.for = data;
@@ -59,7 +59,7 @@
     gps.map = Object.fromEntries((r.data || []).map((p) => [p.account_number, p.gas_part_number]));
     App.render();
   }
-  const part = (acc) => (gps.map && acc ? gps.map[acc] ?? "CD BEVBULK" : "");
+  const part = (acc) => (gps.map && acc ? gps.map[acc]?.trim() || "—" : "");
 
   function dayPanel(d) {
     const recs = d.records.slice().sort((a, b) => String(a.arrivalTime).localeCompare(String(b.arrivalTime)));
