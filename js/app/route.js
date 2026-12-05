@@ -34,11 +34,33 @@
   const dayLabel = (d) => `${weekday(d)} ${d.slice(5).replace("-", "/")}`;
 
   /* ---------------- plan data ---------------- */
-  const R = () => (S().route ||= { tab: "mine", day: null, mode: "map", editOrder: null, team: {}, ...store.get(ROUTE_KEY, {}) });
+  // The driver's plans by week (Monday's date): the one truth. plan (this week) and next (next week) are
+  // views of it for the screens that only know those two (upload calendar, T05).
+  const R = () => (S().route ||= routeState());
+  function routeState() {
+    const { plan, next, weeks = {}, ...kept } = store.get(ROUTE_KEY, {}) || {};
+    for (const p of [plan, next]) if (p?.weekStart && !weeks[p.weekStart]) weeks[p.weekStart] = p; // a copy kept before weeks
+    const r = { tab: "mine", day: null, mode: "map", editOrder: null, team: {}, ...kept, weeks };
+    const view = (offset) => ({
+      get: () => r.weeks[addDays(mondayOf(today()), offset)] || null,
+      set: (p) => { if (p) r.weeks[p.weekStart] = p; else delete r.weeks[addDays(mondayOf(today()), offset)]; },
+    });
+    return Object.defineProperties(r, { plan: view(0), next: view(7) });
+  }
   function persist() {
     const r = R();
-    store.set(ROUTE_KEY, { plan: r.plan || null, next: r.next || null, lists: r.lists || [], defaults: r.defaults || null });
+    store.set(ROUTE_KEY, { weeks: r.weeks, lists: r.lists || [], defaults: r.defaults || null });
   }
+  // Screens name a plan by owner: "me" (this week), "next", "w:<Monday>" (any other week of the driver's).
+  const ownerOf = (week) => (week === mondayOf(today()) ? "me" : `w:${week}`);
+  const isOwn = (owner) => owner === "me" || owner === "next" || String(owner).startsWith("w:");
+  // Days with stops in any week loaded on this phone: the next one after a day, and how many on a day.
+  const allPlans = () => Object.values(R().weeks || {});
+  const nextPlannedDay = (day) => allPlans().flatMap((p) => p.dates.filter((d) => d > day && dayStops(p, d).length)).sort()[0] || null;
+  const stopsOn = (date) => { const p = R().weeks?.[mondayOf(date)]; return p ? dayStops(p, date).length : 0; };
+  // Undelivered stops whose day has passed: kept, waiting for the driver to choose a new day (R06).
+  const unscheduled = () => allPlans().flatMap((p) => p.stops.filter((s) => s.status === "pending" && s.date < today()).map((s) => ({ s, owner: ownerOf(p.weekStart) })))
+    .sort((a, b) => a.s.date.localeCompare(b.s.date) || a.s.seq - b.s.seq);
 
   const newPlan = (ownerId, weekStart, start, end) => ({ id: uuid(), ownerId, weekStart, dates: [], start, end, listId: null, version: 0, notice: null, stops: [] });
   const mkStop = (c, extra = {}) => ({
@@ -172,33 +194,30 @@
   /* ---------------- server ---------------- */
   const pendingRoute = () => App.outbox.items().some((it) => it.kind.startsWith("route."));
 
-  // This week's and next week's plans, the lists received and the default start point.
+  // The driver's plans from PAST_WEEKS ago on (every later week), the lists received and the default start point.
+  // shortcut: undelivered stops older than PAST_WEEKS weeks are not looked for; widen it if drivers leave stops that long.
+  const PAST_WEEKS = 8;
   async function load() {
     if (!App.canRecord()) return;
-    const r = R(), me = S().session.userId, mon = mondayOf(today()), nextMon = addDays(mon, 7);
+    const r = R(), me = S().session.userId, mon = mondayOf(today());
     const [plans, lists, defs] = await Promise.all([
-      App.data.call(sb().from("tdg_route_plans").select("*").eq("owner_id", me).in("week_start", [mon, nextMon])),
+      App.data.call(sb().from("tdg_route_plans").select("*").eq("owner_id", me).gte("week_start", addDays(mon, -7 * PAST_WEEKS))),
       App.data.call(sb().from("tdg_route_lists").select("*").eq("driver_id", me).neq("status", "replaced").gte("week_start", mon).order("sent_at", { ascending: false })),
       App.data.call(sb().from("tdg_route_defaults").select("start_point, end_point").eq("owner_id", me).maybeSingle()),
     ]);
-    const ids = (plans.data || []).map((p) => p.id);
-    const stops = ids.length ? (await App.data.call(sb().from("tdg_route_stops").select("*").in("plan_id", ids))).data || [] : [];
+    const ids = (plans.data || []).map((p) => p.id), stops = [];
+    for (let i = 0; i < ids.length; i += 50) stops.push(...((await App.data.call(sb().from("tdg_route_stops").select("*").in("plan_id", ids.slice(i, i + 50)))).data || []));
     // Changes made on this phone and not uploaded yet win until they are uploaded.
-    if (!pendingRoute()) {
-      const byWeek = (w) => (plans.data || []).find((p) => p.week_start === w);
-      r.plan = byWeek(mon) ? fromRows(byWeek(mon), stops) : null;
-      r.next = byWeek(nextMon) ? fromRows(byWeek(nextMon), stops) : null;
-    }
+    if (!pendingRoute()) r.weeks = Object.fromEntries((plans.data || []).map((p) => [p.week_start, fromRows(p, stops)]));
+    rollWeek();
     r.lists = lists.data || [];
     r.defaults = defs.data ? { start: defs.data.start_point, end: defs.data.end_point } : r.defaults || null;
     persist();
   }
-  // The week moved on: next week's plan becomes this week's, last week's is over.
+  // The week moved on: a past week stays only while it has undelivered stops (shown to be given a new day).
   function rollWeek() {
     const r = R(), mon = mondayOf(today());
-    if (r.plan && r.plan.weekStart < mon) r.plan = null;
-    if (r.next && r.next.weekStart === mon) { r.plan = r.next; r.next = null; }
-    if (r.next && r.next.weekStart < mon) r.next = null;
+    for (const [w, p] of Object.entries(r.weeks)) if (w < mon && !p.stops.some((s) => s.status === "pending")) delete r.weeks[w];
   }
   async function refresh() {
     rollWeek();
@@ -246,13 +265,18 @@
     if (!item.kind.startsWith("route.") || !S()) return;
     const r = R();
     if (item.kind === "route.save") {
+      // An uploaded list being saved on the screen reports its own conflict (route_upload.js saveRoute).
+      const batch = item.payload.op && item.payload.op === r.savingOp;
       if (result?.conflict) {
+        if (batch) { r.batchConflict = result.message || "Route was just changed."; return; }
         conflictShowing = conflictShown(result.message || "Route was just changed by someone else.");
         return;
       }
       for (const v of result?.saved || []) {
-        for (const p of [r.plan, r.next, ...Object.values(r.team || {})]) if (p && p.id === v.id) p.version = v.version;
+        for (const p of [...allPlans(), ...Object.values(r.team || {})]) if (p && p.id === v.id) p.version = v.version;
       }
+      // The received list is Planned only once its route is saved (same transaction on the server).
+      for (const sv of item.payload.saves || []) { const l = sv.list_planned && (r.lists || []).find((x) => x.id === sv.list_planned); if (l) l.status = "planned"; }
       persist();
     }
   }
@@ -270,6 +294,35 @@
     if (res.ok) App.showResult(true, title, "Saved to Supabase.", detail, onClose);
     else App.showResult(false, `${title} on this phone`, reason(res.error), KEPT, onClose);
     return res.ok;
+  }
+  // An uploaded list's plans, one batch over every week it touches (T05): the server saves all of them in
+  // one transaction, or none. state: "saved", "waiting" (kept on this phone, uploads by itself), "conflict"
+  // (the server's route is shown again) or "failed" (refused for good: the phone's route is put back).
+  async function commitBatch(plans, { listId = null } = {}) {
+    const r = R(), op = uuid(), before = JSON.stringify(r.weeks);
+    for (const p of plans) r.weeks[p.weekStart] = p;
+    persist();
+    const saves = plans.map((p, i) => ({ plan: planRow(p), stops: p.stops.map(stopRow), base_version: p.version || null, notice: null, strict: true, op, ...(i === 0 && listId ? { list_planned: listId } : {}) }));
+    const item = App.outbox.add("route.save", { op, saves });
+    r.savingOp = op; r.batchConflict = null;
+    App.render();
+    let res;
+    try { res = await App.outbox.flush(); } finally { r.savingOp = null; }
+    const mine = App.outbox.items().find((it) => it.id === item.id);
+    if (r.batchConflict) {
+      const message = r.batchConflict;
+      r.batchConflict = null;
+      try { await load(); } catch {}
+      return { state: "conflict", message };
+    }
+    if (!mine) return { state: "saved" };
+    if (mine.tries > 0 && App.outbox.lastError()?.transient === false) {
+      App.outbox.remove(item.id);
+      r.weeks = JSON.parse(before);
+      persist();
+      return { state: "failed", error: res.error };
+    }
+    return { state: "waiting", error: res.error };
   }
   async function conflictShown(msg) {
     try { await load(); } catch {}
@@ -491,46 +544,78 @@
     return `<div class="page-h"><h1>Route</h1>${seg}</div>${r.tab === "team" ? App.routeTeam.renderTeam() : renderMine()}`;
   }
 
+  // The week the Route page shows (the picked day's), and the weeks with a route to step to (T05).
+  function viewWeek() {
+    const r = R(), mon = mondayOf(today());
+    const weeks = [...new Set([mon, ...allPlans().filter((p) => p.weekStart >= mon && activeStops(p).length).map((p) => p.weekStart)])].sort();
+    if (!r.day || !weeks.includes(mondayOf(r.day))) {
+      const plan = r.plan, day = today();
+      r.day = plan && activeStops(plan).length ? (plan.dates.includes(day) ? day : plan.dates.find((d) => d >= day) || plan.dates[plan.dates.length - 1]) : day;
+      if (!plan || !activeStops(plan).length) { const later = allPlans().filter((p) => p.weekStart > mon && activeStops(p).length).sort((a, b) => a.weekStart.localeCompare(b.weekStart))[0]; if (later) r.day = later.dates[0]; }
+    }
+    const week = mondayOf(r.day), i = weeks.indexOf(week);
+    return { week, owner: ownerOf(week), plan: r.weeks[week] || null, prev: weeks[i - 1] || null, next: weeks[i + 1] || null };
+  }
+  const weekName = (w) => (w === mondayOf(today()) ? "This week" : w === addDays(mondayOf(today()), 7) ? "Next week" : `Week of ${dayLabel(w)}`);
+  function weekNav(v, cls = "week-nav") {
+    const btn = (w, dir) => `<button class="btn btn-sm btn-outline" data-action="routeWeek" data-week="${w || ""}" ${w ? "" : "disabled"} aria-label="${dir === "prev" ? "Earlier week" : "Later week"}${w ? `: ${esc(weekName(w))}` : ""}">${icon(dir === "prev" ? "back" : "chev", 16)}</button>`;
+    return v.prev || v.next ? `<div class="${cls}" role="group" aria-label="Week">${btn(v.prev, "prev")}<b>${esc(weekName(v.week))}</b><span class="small muted num">${v.week} – ${addDays(v.week, 6)}</span>${btn(v.next, "next")}</div>` : "";
+  }
+  // Undelivered stops of days gone by: never deleted, the driver gives each a new day (R06).
+  function unscheduledCard() {
+    const list = unscheduled();
+    if (!list.length) return "";
+    return `<section class="card" aria-label="Not delivered">
+      <div class="card-h"><h2>Not delivered · choose a day</h2><span class="chip warn">${list.length}</span></div>
+      <p class="muted small" style="margin:0 0 8px">Their day has passed. They stay on your route until you give them a new day.</p>
+      ${list.map(({ s, owner }) => `<div class="mini-row" style="align-items:center"><span class="grow" style="min-width:0"><b class="ellipsis" style="display:block">${esc(s.name)}</b><span class="small muted">${esc(s.addr)} · was ${esc(dayLabel(s.date))}</span></span>
+        <button class="btn btn-sm btn-outline" data-action="moveDay" data-id="${esc(s.id)}" data-owner="${esc(owner)}">${icon("calendar", 16)} Choose day</button></div>`).join("")}
+    </section>`;
+  }
+
   function renderMine() {
-    const r = R(), plan = r.plan, day = today();
-    const top = noticeHtml(plan) + App.routeUpload.listCards();
+    const r = R(), day = today(), v = viewWeek(), plan = v.plan, owner = v.owner;
+    const top = noticeHtml(r.plan) + App.routeUpload.listCards() + unscheduledCard();
     if (!plan || !activeStops(plan).length) {
-      return `${top}
+      return `${top}${weekNav(v)}
         <section class="card" style="text-align:center">
           <div class="ph-ic" style="margin:4px auto 12px">${icon("route", 32)}</div>
           <h2 style="margin:0 0 6px;font-size:18px">No route this week</h2>
-          <p class="muted" style="margin:0 0 16px">Upload this week's delivery list. The app plans the Z02 (local) and Z01 (long distance) customers into daily routes. Route is optional: without it, check in and use Add Delivery as before.</p>
+          <p class="muted" style="margin:0 0 16px">Upload a delivery list, then choose the delivery dates. The app plans the Z02 (local) and Z01 (long distance) customers into daily routes. Route is optional: without it, check in and use Add Delivery as before.</p>
           <button class="btn btn-primary block lg" data-action="startUpload">${icon("upload", 20)} Upload List</button>
           <button class="btn btn-outline block" style="margin-top:10px" data-action="emergency">${icon("callin", 18)} Call-In Delivery</button>
         </section>`;
     }
-    if (!r.day || !plan.dates.includes(r.day)) r.day = plan.dates.includes(day) ? day : plan.dates.find((d) => d >= day) || plan.dates[plan.dates.length - 1];
-    const d = r.day, editing = r.editOrder === "me";
-    return `${top}${dayChips(plan, d, "me")}${routeSum(plan, d)}
-      ${r.mode === "map" ? routeMap(plan, [d], "me") : stopList(plan, d, "me")}
+    if (!plan.dates.includes(r.day)) r.day = plan.dates.includes(day) ? day : plan.dates.find((d) => d >= day) || plan.dates[plan.dates.length - 1];
+    const d = r.day, editing = r.editOrder === owner;
+    return `${top}${weekNav(v)}${dayChips(plan, d, owner)}${routeSum(plan, d)}
+      ${r.mode === "map" ? routeMap(plan, [d], owner) : stopList(plan, d, owner)}
       <div class="grid2" style="margin-top:14px">
         <button class="btn btn-outline" data-action="emergency">${icon("callin", 18)} Call-In Delivery</button>
         <button class="btn btn-outline" data-action="startUpload">${icon("upload", 18)} Upload List</button>
-        <button class="btn btn-outline" data-action="replan" data-owner="me">${icon("update", 18)} Re-plan</button>
-        ${canChangeDay(plan, d) ? changeDayBtn(d, "me") : ""}
-        ${d >= day && pendingOn(plan, d).length > 1 ? `<button class="btn ${editing ? "btn-primary" : "btn-outline"}" data-action="editOrder" data-owner="me">${editing ? "Save order" : "Change order"}</button>` : ""}
-        ${deleteBtn(plan, d, "me")}
+        <button class="btn btn-outline" data-action="replan" data-owner="${esc(owner)}">${icon("update", 18)} Re-plan</button>
+        ${canChangeDay(plan, d) ? changeDayBtn(d, owner) : ""}
+        ${d >= day && pendingOn(plan, d).length > 1 ? `<button class="btn ${editing ? "btn-primary" : "btn-outline"}" data-action="editOrder" data-owner="${esc(owner)}">${editing ? "Save order" : "Change order"}</button>` : ""}
+        ${deleteBtn(plan, d, owner)}
       </div>
       <p class="hint" style="text-align:center;margin-top:12px">${r.mode === "list" && d >= day ? "Hold a stop and slide it up or down to change the order. " : ""}Driving times only. Time at each customer is not counted, so there are no arrival times.</p>`;
   }
 
   /* ---------------- stop actions ---------------- */
-  // owner: "me", "next" (next week), "draft" (a plan being reviewed) or a driver's id (Team).
-  const planFor = (owner) => (owner === "me" ? R().plan : owner === "next" ? R().next : owner === "draft" ? R().draft : R().team[owner] || null);
+  // owner: "me", "next" (next week), "w:<Monday>" (another week), "draft" (a plan being reviewed) or a driver's id (Team).
+  const planFor = (owner) => (owner === "me" ? R().plan : owner === "next" ? R().next : owner === "draft" ? R().draft
+    : String(owner).startsWith("w:") ? R().weeks[owner.slice(2)] || null : R().team[owner] || null);
   const findStop = (owner, id) => planFor(owner)?.stops.find((x) => x.id === id) || null;
   const canEditOthers = () => ["supervisor", "admin"].includes(S().role);
-  const mayEdit = (owner) => owner === "draft" || owner === "next" || (owner === "me" ? App.canRecord() : canEditOthers());
+  const mayEdit = (owner) => owner === "draft" || owner === "next" || (isOwn(owner) ? App.canRecord() : canEditOthers());
+  // In a list being reviewed only its new stops move; the stops already planned keep their day and order (R04).
+  const draftLocked = (owner, s) => owner === "draft" && !s.isNew;
 
   function openStop(d) {
     const owner = d.owner, plan = planFor(owner), s = findStop(owner, d.id);
     if (!s) return;
-    const own = owner === "me", draft = owner === "draft" || owner === "next";
-    const editable = mayEdit(owner);
+    const own = owner === "me", draft = owner === "draft" || (isOwn(owner) && owner !== "me");
+    const editable = mayEdit(owner) && !draftLocked(owner, s);
     const pend = s.status === "pending";
     const c = s.acc ? findCustomer(s.acc) : null;
     const b = [];
@@ -541,11 +626,12 @@
         ? `<button class="btn btn-outline block" data-action="moveDay" data-id="${esc(s.id)}" data-owner="${esc(owner)}">${icon("calendar", 18)} Move to another day</button>`
         : `<div class="grid2"><button class="btn btn-outline" data-action="moveDay" data-id="${esc(s.id)}" data-owner="${esc(owner)}">${icon("calendar", 18)} Another day</button>
             <button class="btn btn-outline" data-action="moveDriver" data-id="${esc(s.id)}" data-owner="${esc(owner)}">${icon("swap", 18)} Another driver</button></div>`);
-      b.push(`<button class="btn btn-danger-outline block" data-action="removeStop" data-id="${esc(s.id)}" data-owner="${esc(owner)}">${icon("trash", 18)} Remove (order cancelled)</button>`);
+      // A new stop of a list being reviewed is taken off in Check customers, so every customer is planned once.
+      if (owner !== "draft") b.push(`<button class="btn btn-danger-outline block" data-action="removeStop" data-id="${esc(s.id)}" data-owner="${esc(owner)}">${icon("trash", 18)} Remove (order cancelled)</button>`);
     }
     if (c && App.canAddCustomer() && owner !== "draft") b.push(`<button class="btn btn-sm btn-outline block" data-action="fixPos" data-id="${esc(c.id)}" data-stop="${esc(s.id)}" data-owner="${esc(owner)}">${icon("pin", 16)} Wrong position? Fix it</button>`);
     const when = s.status === "done" ? `<span class="chip ok">${icon("check", 12)} Delivered ${esc(s.doneAt || "")}</span>` : `<span class="chip">${s.date === today() ? "Today" : dayLabel(s.date)}</span>`;
-    const whose = own ? "" : draft ? " · New plan" : ` · ${esc(App.routeTeam.nameOf(owner))}'s route`;
+    const whose = own ? "" : owner === "draft" ? (s.isNew ? " · New from this list" : " · Already planned") : draft ? "" : ` · ${esc(App.routeTeam.nameOf(owner))}'s route`;
     const list = dayStops(plan, s.date), road = App.routePlanner?.cached([plan.start, ...list, plan.end].filter(Boolean));
     const approach = road?.approaches?.[list.indexOf(s)];
     const heading = Number.isFinite(approach?.bearing) ? ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"][Math.round(approach.bearing / 45) % 8] : null;
@@ -575,21 +661,31 @@
     App.flows.openAdd({ acc: c?.accountNumber || s.acc, name: s.name, addr: s.addr, city: s.city, route: c?.route || P().routeOf(s.rte) || "Z02", stopId: s.id });
   }
 
-  // Move to another day of the week: where it adds the least driving on that day.
+  // Move to another day: where it adds the least driving on that day. The driver's own stops may go to any
+  // day from today on, also in another week (that week's plan, the same stop); a list being reviewed only
+  // to its chosen days; someone else's within the week.
   function openMoveDay(d) {
     const owner = d.owner, plan = planFor(owner), s = findStop(owner, d.id);
+    if (!s) return;
     const from = owner === "draft" || owner === "next" ? plan.dates[0] : today();
-    const opts = plan.dates.filter((x) => x >= from && x !== s.date);
-    const last = plan.dates[plan.dates.length - 1] || from;
-    const extra = nextWorkday(last >= from ? last : from);
-    if (extra && !opts.includes(extra) && extra !== s.date) opts.push(extra);
+    let opts = plan.dates.filter((x) => x >= from && x !== s.date);
+    const own = isOwn(owner);
+    if (own) opts = [...new Set([...opts, ...allPlans().flatMap((p) => p.dates.filter((x) => x >= today() && x !== s.date && dayStops(p, x).length))])].sort();
+    if (owner !== "draft") {
+      const last = plan.dates[plan.dates.length - 1] || from;
+      const extra = nextWorkday(last >= from ? last : from);
+      if (extra && extra >= today() && !opts.includes(extra) && extra !== s.date) opts.push(extra);
+    }
+    const count = (x) => (own ? stopsOn(x) : plan.dates.includes(x) ? dayStops(plan, x).length : 0);
     App.openSheet({
       title: `Move ${esc(s.name)}`,
       body: `<p class="muted" style="margin:0 0 12px">${esc(s.addr)} · now on ${s.date === today() ? "today" : dayLabel(s.date)}</p>
         ${opts.length ? `<div class="radio-list">${opts.map((x) => `<button data-action="doMoveDay" data-date="${x}">
           <span class="day-dot" style="--dc:${plan.dates.includes(x) ? dayColor(plan, x) : "var(--line-strong)"}"></span>
-          <span class="grow"><b>${x === today() ? "Today" : weekday(x)}</b> <span class="num">${x}</span><div class="small muted">${plan.dates.includes(x) ? `${dayStops(plan, x).length} stops` : "New day"}</div></span>${icon("chev", 18)}</button>`).join("")}</div>`
-          : `<p class="muted">No other day left this week.</p>`}
+          <span class="grow"><b>${x === today() ? "Today" : weekday(x)}</b> <span class="num">${x}</span><div class="small muted">${count(x) ? `${count(x)} stops` : "New day"}</div></span>${icon("chev", 18)}</button>`).join("")}</div>`
+          : `<p class="muted">${owner === "draft" ? "No other chosen day." : "No other day left this week."}</p>`}
+        ${own ? `<div class="field" style="margin:14px 0 0"><label class="label" for="mdDate">Another day</label>
+          <div class="row"><input class="input grow" type="date" id="mdDate" min="${localDate()}"><button class="btn btn-sm btn-outline" data-action="doMoveDay" data-date="">Move</button></div></div>` : ""}
         <p class="hint">The stop goes where it adds the least driving on that day.</p>`,
       data: { id: s.id, owner },
     });
@@ -610,15 +706,23 @@
   }
   async function doMoveDay(d) {
     const { id, owner } = S().sheet.data;
+    const to = d.date || document.getElementById("mdDate")?.value || "";
+    if (!d.date && !(/^\d{4}-\d{2}-\d{2}$/.test(to) && to >= localDate())) return App.sheetErr("Choose a day from today on.");
     const plan = planFor(owner), s = findStop(owner, id), from = s.date;
+    if (owner === "draft" && !plan.dates.includes(to)) return App.sheetErr("Choose one of the delivery dates of this list.");
     App.closeSheet(false);
-    ensureDate(plan, d.date);
-    s.date = d.date; s.next = false;
-    await ensureCosts([plan.start, plan.end, ...dayStops(plan, d.date)]);
-    insertCheapest(plan, s);
+    // Another week: that week's plan takes the same stop, both saved in one upload (one transaction).
+    const week = mondayOf(to), other = isOwn(owner) && week !== plan.weekStart;
+    const target = other ? R().weeks[week] || newPlan(plan.ownerId, week, plan.start, plan.end) : plan;
+    if (other) { plan.stops = plan.stops.filter((x) => x !== s); target.stops.push(s); R().weeks[week] = target; }
+    ensureDate(target, to);
+    s.date = to; s.next = false;
+    await ensureCosts([target.start, target.end, ...dayStops(target, to)]);
+    insertCheapest(target, s);
     renumber(plan, from);
-    if (owner === "draft") { App.render(); return App.snackbar(`Moved to ${dayLabel(d.date)}.`); }
-    await save(owner, plan, "Stop moved", `${s.name} moved to ${dayLabel(d.date)}.`, `${s.name} moved to ${dayLabel(d.date)}`);
+    if (owner === "draft") { App.render(); return App.snackbar(`Moved to ${dayLabel(to)}.`); }
+    if (other) { R().day = to; return commit([plan, target], { title: "Stop moved", detail: `${s.name} moved to ${dayLabel(to)}.` }); }
+    await save(owner, plan, "Stop moved", `${s.name} moved to ${dayLabel(to)}.`, `${s.name} moved to ${dayLabel(to)}`);
   }
 
   /* ---------------- Change day (ROUTE_SWAP_PROPOSAL.md) ---------------- */
@@ -631,8 +735,8 @@
   }
   function openChangeDay(d) {
     const { owner, date: from } = d, plan = planFor(owner);
-    // Today or later, Monday to Friday of the plan's week: the same days as the Delivery days calendar.
-    const opts = [0, 1, 2, 3, 4].map((i) => addDays(plan.weekStart, i)).filter((x) => x >= today() && x !== from);
+    // Today or later in the plan's week, weekends too (the Delivery dates calendar offers them).
+    const opts = [0, 1, 2, 3, 4, 5, 6].map((i) => addDays(plan.weekStart, i)).filter((x) => x >= today() && x !== from);
     const name = (x) => (x === today() ? "Today" : weekday(x));
     App.openSheet({
       title: `Change ${name(from)}'s route`,
@@ -662,7 +766,7 @@
     }
     if (!dayStops(plan, from).length) plan.dates = plan.dates.filter((x) => x !== from);
     const detail = `${weekday(from)}'s route is now on ${dayLabel(to)}.${coming.length ? ` ${weekday(to)}'s route is now on ${dayLabel(from)}.` : ""}`;
-    if (owner === "me") R().day = to;
+    if (owner === "me" || String(owner).startsWith("w:")) R().day = to;
     if (owner === "next") R().nextDay = to;
     if (owner === "draft") { App.render(); return App.snackbar(detail); }
     await save(owner, plan, "Route day changed", detail);
@@ -703,7 +807,7 @@
         : `<p class="muted" style="margin:0 0 8px">No undelivered stops on ${name}.</p>`}
         <div class="divider"></div>
         <button class="btn btn-danger-outline block" data-action="deleteStops" data-scope="route">${icon("trash", 18)} Delete the whole route (${all.length})</button>
-        <p class="hint">Every undelivered stop of ${owner === "next" ? "next week" : "this week from today on"}. Upload the list again to plan from new.</p>`,
+        <p class="hint">Every undelivered stop of ${owner === "next" ? "next week" : owner === "me" ? "this week from today on" : `the week of ${dayLabel(plan.weekStart)}`}. Other weeks are not changed. Upload the list again to plan from new.</p>`,
       footer: `<button class="btn btn-outline" data-action="sheetCancel">Cancel</button>${un.length ? `<button class="btn btn-bad" data-action="deleteStops" data-scope="ticked">Delete ticked</button>` : ""}`,
       data: { owner, date },
     });
@@ -732,19 +836,22 @@
 
   // Saves a plan after a change: the driver's own through the upload queue, someone else's at once.
   function save(owner, plan, title, detail, noticeItem) {
-    if (owner === "me" || owner === "next") return commit([plan], { title, detail });
+    if (isOwn(owner)) return commit([plan], { title, detail });
     return App.routeTeam.saveOther([plan], title, detail, noticeItem);
   }
 
   // Re-plan: today's remaining stops from the last delivered one; later days split again, which
-  // undoes the driver's order and day changes, so that is asked first (decision 61).
+  // undoes the driver's order and day changes, so that is asked first (decision 61). Only the one
+  // week shown is re-planned, and the question names its days (T03 §3.6).
   function replan(d) {
     const owner = d.owner || "me", plan = planFor(owner);
     if (!plan) return;
     if (navigator.onLine === false) return App.showResult(false, "Re-plan needs a connection", "No internet connection.", "The route on this phone is unchanged. Try again when the connection is back.");
-    return confirmReplan(() => doReplan(owner, plan));
+    const days = plan.dates.filter((x) => x >= today() && pendingOn(plan, x).length);
+    if (!days.length) return App.snackbar("No undelivered stops to re-plan in this week.");
+    return confirmReplan(() => doReplan(owner, plan), `${days.map(dayLabel).join(", ")}${isOwn(owner) ? `. Other weeks are not changed` : ""}`);
   }
-  const confirmReplan = (onOk) => App.showConfirm({ title: "Re-plan the route?", okText: "Re-plan", msg: "The system plans the order and the days again. Order and day changes you made are replaced.", onOk });
+  const confirmReplan = (onOk, scope = "") => App.showConfirm({ title: "Re-plan the route?", okText: "Re-plan", msg: `The system plans the order and the days again${scope ? ` for ${scope}` : ""}. Order and day changes you made are replaced.`, onOk });
   async function doReplan(owner, plan) {
     const original = plan, snapshot = JSON.stringify(plan);
     plan = JSON.parse(snapshot);
@@ -756,7 +863,9 @@
     const laterStops = plan.stops.filter((s) => s.status === "pending" && s.date > day);
     await ensureCosts([plan.start, plan.end, ...activeStops(plan)]);
     if (hasToday) await reorderToday(plan, day, curPos(plan, day), true);
-    if (later.length && laterStops.length) await planDates(plan, later, laterStops);
+    // shortcut: the day split takes 1-5 days; a week with more later days (weekends) has each day ordered on its own.
+    if (later.length > 5) { for (const x of later) if (pendingOn(plan, x).length) await reorderToday(plan, x, plan.start, true); }
+    else if (later.length && laterStops.length) await planDates(plan, later, laterStops);
     plan.stops.forEach((s) => { s.waitReplan = false; });
     const detail = `${hasToday ? "Today's remaining stops now start from the last delivered stop." : ""}${later.length ? " Later days were re-planned." : ""}${planning.estimated() ? ` ${ESTIMATED}` : ""}`.trim();
     if (JSON.stringify(original) !== snapshot || planFor(owner) !== original) throw new Error("The route changed while planning. Please try again.");
@@ -780,6 +889,21 @@
     const groups = await plannedGroups(plan.start, plan.end, stops, dates.length);
     dates.forEach((d) => ensureDate(plan, d));
     dates.forEach((d, i) => assign(d, groups[i], plan.stops.filter((s) => s.date === d && s.status === "done").length + 1));
+  }
+  // An uploaded list's new stops (already in plan.stops) split over the chosen days. A day's stops planned
+  // before keep their order; each new one goes where it adds the least driving (R04). Every new stop gets
+  // exactly one of the days; a day may get none when there are fewer stops than days.
+  async function planNew(plan, dates, fresh) {
+    const groups = await plannedGroups(plan.start, plan.end, fresh, dates.length);
+    const placed = groups.flat();
+    if (placed.length !== fresh.length || new Set(placed).size !== fresh.length || fresh.some((s) => !placed.includes(s))) throw new Error("The planner did not place every customer once. Please try again.");
+    for (const [i, d] of dates.entries()) {
+      const group = groups[i] || [], before = dayStops(plan, d); // the new stops have no day yet
+      ensureDate(plan, d);
+      if (!before.length) { assign(d, group); continue; }
+      await ensureCosts([plan.start, plan.end, ...before, ...group]);
+      for (const s of group) { s.date = d; insertCheapest(plan, s); }
+    }
   }
   let estimatedRun = false;
   const planning = { begin: () => { estimatedRun = false; }, estimated: () => estimatedRun };
@@ -872,7 +996,7 @@
   let drag = null, swallow = false;
   const dragOn = (owner, date) => date >= today() && mayEdit(owner);
   const dropAttrs = (owner, date) => `data-drop="${date}" data-drop-owner="${esc(owner)}"`;
-  const dragAttrs = (owner, s) => `data-drag="${esc(s.id)}" data-drag-owner="${esc(owner)}"`;
+  const dragAttrs = (owner, s) => (draftLocked(owner, s) ? `data-lock="${esc(s.id)}"` : `data-drag="${esc(s.id)}" data-drag-owner="${esc(owner)}"`);
   const mid = (el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
   function lift() {
     if (!drag.el.isConnected) return dragStop();
@@ -894,7 +1018,7 @@
     const box = drag.lists.reduce((a, b) => (gap(b) < gap(a) ? b : a), drag.lists[0]);
     if (!box) return;
     const items = [...box.children].filter((x) => x !== el && x.matches(".stop-item, .mini-stop"));
-    const below = items.find((x) => x.dataset.drag && mid(x) > y);
+    const below = items.find((x) => (x.dataset.drag || x.dataset.lock) && mid(x) > y);
     if (below) { if (below.previousElementSibling !== el) below.before(el); }
     else if (items.length) { if (items[items.length - 1].nextElementSibling !== el) items[items.length - 1].after(el); }
     else box.prepend(el);
@@ -909,7 +1033,8 @@
     const box = d.el.closest("[data-drop]");
     const owner = d.owner, plan = planFor(owner), s = findStop(owner, d.id), from = s?.date, date = box?.dataset.drop;
     if (!box || !s || s.status !== "pending") return App.render();
-    const order = [...box.querySelectorAll("[data-drag]")].map((x) => findStop(owner, x.dataset.drag)).filter(Boolean);
+    // data-lock: a stop that stays in its place (already planned, in a list being reviewed) but counts for the order.
+    const order = [...box.querySelectorAll("[data-drag], [data-lock]")].map((x) => findStop(owner, x.dataset.drag || x.dataset.lock)).filter(Boolean);
     const was = pendingOn(plan, date);
     if (date === from && order.length === was.length && order.every((x, i) => x === was[i])) return App.render();
     ensureDate(plan, date);
@@ -1085,13 +1210,17 @@
   let waiting = false;
   async function replanWaiting() {
     const plan = R().plan, day = today();
-    if (waiting || !plan || !plan.stops.some((s) => s.waitReplan && s.status === "pending") || navigator.onLine === false) return;
+    if (waiting || !plan || R().editOrder || drag || !plan.stops.some((s) => s.waitReplan && s.status === "pending") || navigator.onLine === false) return;
     waiting = true;
     try {
+      const snap = JSON.stringify(plan), found = new Map();
       for (const s of plan.stops.filter((x) => x.waitReplan && x.lat == null)) {
-        try { const p = await geocodeText([P().stripUnit(s.addr), s.city, "Canada"].filter(Boolean).join(", ")); if (p) Object.assign(s, { lat: p.lat, lng: p.lng }); } catch { return; }
+        try { const p = await geocodeText([P().stripUnit(s.addr), s.city, "Canada"].filter(Boolean).join(", ")); if (p) found.set(s, p); } catch { return; }
       }
-      await ensureCosts([plan.start, plan.end, ...dayStops(plan, day)]);
+      await ensureCosts([plan.start, plan.end, ...dayStops(plan, day), ...found.values()]);
+      // A change the driver made meanwhile (an order being changed or saved, a stop moved) wins: tried again later.
+      if (R().plan !== plan || JSON.stringify(plan) !== snap || R().editOrder || drag) return;
+      for (const [s, p] of found) Object.assign(s, { lat: p.lat, lng: p.lng });
       for (const s of plan.stops.filter((x) => x.waitReplan && x.status === "pending" && x.date === day)) placeStop(plan, s, curPos(plan, day));
       plan.stops.forEach((s) => { s.waitReplan = false; });
       await commit([plan]);
@@ -1100,34 +1229,33 @@
   }
   window.addEventListener("online", () => { if (App.S && App.canRecord()) setTimeout(replanWaiting, 1500); });
 
-  /* ---------------- Off-Duty (3.6, decisions 9, 19, 35) ---------------- */
-  // The next planned day, or the next workday. Other days stay as they are (ROUTE_SWAP_PROPOSAL.md item 3).
-  const carryTarget = (plan, day) => plan.dates.find((d) => d > day) || nextWorkday(day);
+  /* ---------------- Off-Duty (3.6, decisions 9, 19, 35; upload calendar R06) ---------------- */
+  // Only today's undelivered stops: on to the next day that has stops planned, in this week or a later
+  // one. Without one they stay undelivered on today's date and the Route tab asks for a new day; nothing
+  // is deleted and no day is made up (the Friday clean-up is gone, weekends and later weeks are kept).
   function offDutyLine() {
     const plan = R().plan, day = today();
     const list = plan ? dayStops(plan, day) : [];
     if (!list.length) return "";
     const un = list.filter((s) => s.status === "pending");
     if (!un.length) return `<li><span class="ck ok">${icon("check", 14)}</span>All of today's route stops delivered</li>`;
-    const where = isFriday(day) ? "Deleted at Off-Duty (the week is over)" : `Moved to ${dayLabel(carryTarget(plan, day))}`;
+    const target = nextPlannedDay(day);
+    const where = target ? `Moved to ${dayLabel(target)}` : "Kept: choose a new day for them on the Route tab";
     return `<li><span class="ck warn">${icon("alert", 14)}</span><span>${un.length} route stop${un.length > 1 ? "s" : ""} not delivered<div class="small muted">${where}</div></span></li>`;
   }
-  // Today's undelivered stops: on to the next day, where each adds the least driving, or deleted on Friday.
   async function offDuty() {
     const plan = R().plan, day = today();
     const un = plan ? pendingOn(plan, day) : [];
     if (!un.length) return "";
-    const target = carryTarget(plan, day);
-    if (isFriday(day) || !target) {
-      plan.stops.filter((s) => s.status === "pending" && s.date >= day).forEach((s) => { s.status = "removed"; });
-      await commit([plan]);
-      return `${un.length} undelivered route stop${un.length > 1 ? "s were" : " was"} deleted (the week is over).`;
-    }
-    ensureDate(plan, target);
-    await ensureCosts([plan.start, plan.end, ...dayStops(plan, target), ...un]);
-    un.forEach((s) => { Object.assign(s, { carried: true, next: false, date: target }); insertCheapest(plan, s); });
-    await commit([plan]);
-    return `${un.length} undelivered route stop${un.length > 1 ? "s were" : " was"} moved to ${dayLabel(target)}.`;
+    const target = nextPlannedDay(day), n = `${un.length} undelivered route stop${un.length > 1 ? "s were" : " was"}`;
+    if (!target) return `${n} kept. Choose a new day for ${un.length > 1 ? "them" : "it"} on the Route tab.`;
+    // Into another week: that week's plan takes the same stops; both are saved in one upload (one transaction).
+    const tp = R().weeks[mondayOf(target)];
+    if (tp !== plan) { plan.stops = plan.stops.filter((s) => !un.includes(s)); tp.stops.push(...un); }
+    await ensureCosts([tp.start, tp.end, ...dayStops(tp, target), ...un]);
+    un.forEach((s) => { Object.assign(s, { carried: true, next: false, date: target }); insertCheapest(tp, s); });
+    await commit(tp === plan ? [plan] : [plan, tp]);
+    return `${n} moved to ${dayLabel(target)}.`;
   }
 
   /* ---------------- customer positions (decision 15) ---------------- */
@@ -1176,7 +1304,7 @@
         const { data } = await App.data.call(sb().rpc("tdg_customer_set_position", { p_customer_id: d.id, p_lat: pos.lat, p_lng: pos.lng }));
         if (c) App.data.putCustomer({ ...c, lat: data.lat, lng: data.lng, geoSource: "manual", curb: null, curbFor: "" }, S().loc?.prov || "");
         const changed = [];
-        for (const p of [R().plan, R().next]) {
+        for (const p of allPlans()) {
           const matches = (p?.stops || []).filter((x) => x.status === "pending" && c && P().normAcc(x.acc) === P().normAcc(c.accountNumber) && P().sameAddress(x.addr, c.accountAddress));
           matches.forEach((x) => Object.assign(x, { lat: data.lat, lng: data.lng }));
           if (matches.length) changed.push(p);
@@ -1232,7 +1360,8 @@
   Object.assign(App.ACTIONS, {
     cancelPlanning: () => App.routePlanner?.cancel(),
     routeTab: (d) => { R().tab = d.tab; R().editOrder = null; if (d.tab === "team") App.routeTeam.load(); App.render(); },
-    routeDay: (d) => { R()[d.owner === "me" ? "day" : d.owner === "next" ? "nextDay" : "teamDay"] = d.date; R().editOrder = null; App.render(); },
+    routeDay: (d) => { R()[isOwn(d.owner) && d.owner !== "next" ? "day" : d.owner === "next" ? "nextDay" : "teamDay"] = d.date; R().editOrder = null; App.render(); },
+    routeWeek: (d) => { if (!d.week) return; const p = R().weeks[d.week]; R().day = p?.dates.find((x) => x >= today()) || p?.dates[0] || d.week; R().editOrder = null; App.render(); },
     routeMode: (d) => { R().mode = d.mode; App.render(); },
     openRouteToday: () => { R().tab = "mine"; R().day = today(); R().mode = "list"; App.go("route"); },
     stopTap: openStop,
@@ -1265,5 +1394,6 @@
     load, refresh, persist, commit, uploaded, afterDelivery, untick, isCallIn, todayCard, offDutyLine, offDuty, planDates,
     reorderToday, insertCheapest, placeStop, planning, ESTIMATED, serviceDown, deleteBtn, dragOn, dropAttrs, dragAttrs, routeMap, stopList, dayChips, routeSum, planningInfo, legs, fmtKm, fmtDur, srcChips, planFor, canEditOthers, reason, replanWaiting,
     noticeHtml, canChangeDay, changeDayBtn, confirmReplan, confirmCoords, takeManualPos,
+    ownerOf, isOwn, allPlans, stopsOn, unscheduled, unscheduledCard, viewWeek, weekNav, weekName, nextPlannedDay, planNew, commitBatch,
   };
 })();

@@ -1,11 +1,13 @@
-/* Route: uploading a delivery list and planning (ROUTE_PROPOSAL.md 3.1-3.3, 3.6.1, 3.7).
- * Upload List → Check the list (Z02 / Z01 / Needs attention) → Delivery days and start point →
- * Your route (review, move, remove, Re-plan) → Save route. Lists sent by a Supervisor, Manager
- * or Admin show as cards on Today and Route (decisions 31-34); Next week's route has its own view. */
+/* Route: uploading a delivery list (ROUTE_PROPOSAL.md 3.1-3.3; upload calendar, design/upload-list-calendar-2026-12-05).
+ * Upload List → Check customers (names and the count at once, then the map check) → Delivery dates (a month
+ * calendar: 1-5 days, any weeks, weekends too) → Review allocation → Save route. Only this list's customers
+ * are planned; stops planned before keep their day and order. The chosen days are saved as one batch over
+ * every week they touch. A list sent by a Supervisor, Manager or Admin goes through the same steps
+ * (decisions 31-34); its week is only a label now. The website draws the same steps (web_route.js). */
 (() => {
   "use strict";
   const App = window.TDG_APP;
-  const { $, esc, icon, addDays, weekday, localDate } = App;
+  const { $, esc, icon, addDays, weekday, localDate, parseLocalDate } = App;
   const P = () => window.TDG_ROUTE_PLAN;
   const RT = () => App.route;
   const S = () => App.S;
@@ -16,6 +18,12 @@
   const samePlace = (r, c) => (!r.city || r.city.trim().toLowerCase() === String(c.city || "").trim().toLowerCase()) &&
     (!r.prov || r.prov.trim().toUpperCase() === String(c.province || "").trim().toUpperCase());
   const FILE_TYPES = ".xlsx,.csv,.pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/comma-separated-values,application/pdf";
+  const MAX_DAYS = 5; // the day split takes 1-5 days (js/route_plan.js splitRegions, tdg-route-plan)
+  const PAGE = 25;
+  const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  const ISO = /^\d{4}-\d{2}-\d{2}$/;
+  const longDate = (d) => parseLocalDate(d).toLocaleDateString("en-CA", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+  const shortDate = (d) => parseLocalDate(d).toLocaleDateString("en-CA", { weekday: "short", month: "short", day: "numeric" });
 
   /* ---------------- reading the file ---------------- */
   // Excel, CSV or PDF (3.2.1): { rows, kind } or { error }. A scanned PDF (no text) comes back as
@@ -63,78 +71,112 @@
     return Object.fromEntries((data || []).map((r) => [r.account_key, r]));
   }
 
-  // The list sorted into Z02, Z01 (both planned, decision 53) and Needs attention (3.2).
-  async function analyze(rows, base) {
-    const byKey = await lookupCustomers(rows);
-    const choices = await addressChoices();
-    const inPlan = new Set(RT().activeStops(base).filter((s) => s.acc).map((s) => P().normAcc(s.acc)));
-    const out = { rows: rows.length, z02: [], z01: [], attn: [], removed: [], fmt: 0, inst: 0, remembered: 0, dup: 0, same: 0, carry: 0, byKey };
-    const seen = new Set();
+  /* ---------------- the list's customers: one model for the screens and the planning (R01) ---------------- */
+  // One item per customer. The customer is its code (never its name): rows of one code with the same
+  // address, city and route are one (collapsed); the same code with another address or route is asked
+  // about. A row without a code is a customer of its own, and only the very same row twice is one.
+  const sameRow = (a, b) => P().sameAddress(a.addr, b.addr) && String(a.city || "").trim().toLowerCase() === String(b.city || "").trim().toLowerCase() && P().routeOf(a.rte) === P().routeOf(b.rte);
+  const rowSig = (r) => [r.pos, r.name, P().normAddr(r.addr), r.city, r.prov, r.rte].map((x) => String(x || "").trim().toLowerCase()).join("|");
+  function groupRows(rows) {
+    const an = { rows: rows.length, collapsed: 0, items: [] }, byKey = new Map();
     for (const row of rows) {
-      const k = P().normAcc(row.pos);
-      const key = k || `addr:${addressKey(row)}`;
-      if (seen.has(key)) { out.same++; continue; } // the same customer twice in the list
-      seen.add(key);
-      if (row.carry) out.carry++;
-      const matches = k ? byKey.get(k) || [] : [];
-      const listRoute = P().routeOf(row.rte);
-      if (!matches.length) { out.attn.push({ key, type: "missing", row, suggest: listRoute }); continue; }
-      if (matches.length > 1) { out.attn.push({ key, type: "twin", row, matches, listRoute }); continue; }
-      const c = matches[0];
-      if (row.pos.trim().toUpperCase() !== c.accountNumber.toUpperCase()) out.inst++;
-      const route = listRoute || P().routeOf(c.route) || "";
-      if (!route) { out.attn.push({ key, type: "noroute", row, c }); continue; }
-      if (inPlan.has(k)) { out.dup++; continue; }
-      let addr = c.accountAddress, useList = false;
-      if (!P().sameAddress(row.addr, c.accountAddress) || !samePlace(row, c)) {
-        const saved = choices[k];
-        // A choice remembered by the first Route or the website (the address only) still counts while the
-        // city and province are the customer's.
-        const remembered = saved && (saved.list_address === addressKey(row) || (samePlace(row, c) && saved.list_address === P().legacyNormAddr(row.addr)));
-        if (!remembered) { out.attn.push({ key, type: "addr", row, c }); continue; }
-        out.remembered++;
-        if (saved.choice === "list") { addr = row.addr; useList = true; }
-      } else if (row.addr.trim() !== c.accountAddress.trim()) out.fmt++;
-      out[route === "Z01" ? "z01" : "z02"].push({ key, row, c, addr, useList });
-    }
-    // Positions of the customers to plan: found once and kept on the customer (3.8).
-    const need = [...out.z02, ...out.z01];
-    if (need.length) {
-      // One customer the map services cannot answer for no longer stops the whole list (2026-11-25):
-      // it goes to Needs attention, the others are planned with their positions.
-      const { found, unavailable, failed } = await RT().locateCustomers(need.map((x) => x.c));
-      for (const x of need) {
-        const p = found[x.c.id];
-        if (p) Object.assign(x.c, { lat: p.lat, lng: p.lng, geoSource: p.source, curb: p.curb ?? null, curbFor: p.curbFor || "" });
-        else if (unavailable.has(x.c.id)) { Object.assign(x.c, { lat: null, lng: null }); x.down = true; } // no position known now
-        else if (failed.has(x.c.id)) { if (x.c.lat == null) x.down = true; } // the saved position, if any, is used
-        else if (p === null) Object.assign(x.c, { lat: null, lng: null }); // not found at its address now
+      const k = P().normAcc(row.pos), key = k ? `acc:${k}` : `row:${rowSig(row)}`;
+      const it = byKey.get(key);
+      if (it) {
+        it.rows++;
+        if (it.variants.some((v) => sameRow(v, row))) an.collapsed++;
+        else it.variants.push(row);
+        continue;
       }
-      out.mapDown = need.some((x) => x.down) || failed.size > 0;
-      need.filter((x) => x.c.lat == null).forEach((x) => out.attn.push({ key: x.key, type: "geo", row: x.row, c: x.c, addr: x.addr, down: !!x.down }));
-      out.z02 = out.z02.filter((x) => x.c.lat != null);
-      out.z01 = out.z01.filter((x) => x.c.lat != null);
+      const item = { key, k, row, rows: 1, variants: [row] };
+      byKey.set(key, item);
+      an.items.push(item);
     }
-    return out;
+    return an;
+  }
+  // The item's question, from the row it uses: missing, twin, noroute, addr, or conflict (two rows of one code).
+  function classify(it, an) {
+    const { byKey, choices } = an.ctx, row = it.row, k = it.k, r = up().res[it.key] || {};
+    Object.assign(it, { type: null, c: null, matches: null, route: "", addr: "", useList: false, suggest: "", fmt: false, inst: false, remembered: false });
+    if (it.variants.length > 1 && r.variant == null) { it.type = "conflict"; return; }
+    const matches = k ? byKey.get(k) || [] : [];
+    const listRoute = P().routeOf(row.rte);
+    if (!matches.length) { it.type = "missing"; it.suggest = listRoute; return; }
+    if (matches.length > 1) { it.type = "twin"; it.matches = matches; return; }
+    const c = it.c = matches[0];
+    it.inst = row.pos.trim().toUpperCase() !== c.accountNumber.toUpperCase();
+    it.route = listRoute || P().routeOf(c.route) || "";
+    if (!it.route) { it.type = "noroute"; return; }
+    it.addr = c.accountAddress;
+    if (!P().sameAddress(row.addr, c.accountAddress) || !samePlace(row, c)) {
+      const saved = choices[k];
+      // A choice remembered by the first Route or the website (the address only) still counts while the
+      // city and province are the customer's.
+      const remembered = saved && (saved.list_address === addressKey(row) || (samePlace(row, c) && saved.list_address === P().legacyNormAddr(row.addr)));
+      if (!remembered) { it.type = "addr"; return; }
+      it.remembered = true;
+      if (saved.choice === "list") { it.addr = row.addr; it.useList = true; }
+    } else if (row.addr.trim() !== c.accountAddress.trim()) it.fmt = true;
+  }
+  const answered = (it, r) => ({ conflict: r.variant != null, addr: !!r.addr, twin: !!r.pick, missing: !!r.route, noroute: !!r.route }[it.type]);
+  // The customer the stop is for, once known, and whether the stop goes to the customer's own address.
+  const custOf = (it, r) => (it.type === "twin" ? it.matches.find((c) => c.id === r.pick) : it.type === "missing" ? r.customer : it.c) || null;
+  const atListAddress = (it, r) => it.useList || (it.type === "addr" && r.addr !== "customer") || (it.type === "missing" && !r.customer);
+  // A position is asked for once the map check is done and the customer at its own address has none (3.8).
+  const needsPos = (it, r) => { const c = custOf(it, r); return !!c && up().an.located?.has(c.id) && c.lat == null && !atListAddress(it, r); };
+  // What is still to answer: the item's own question, its position, then a stop already planned for it.
+  function question(it) {
+    const r = up().res[it.key] || {};
+    if (it.type && !answered(it, r)) return it.type;
+    if (needsPos(it, r) && !(r.pos || r.skip)) return "geo";
+    if (it.sched?.length && !r.sched) return "sched";
+    return null;
+  }
+  // ready (to plan now), attn (a question open), kept (already planned, the driver keeps that stop), out (taken off).
+  function statusOf(it) {
+    const u = up();
+    if (u.out.has(it.key)) return "out";
+    if (question(it)) return "attn";
+    return u.res[it.key]?.sched === "keep" ? "kept" : "ready";
+  }
+  const routeOfItem = (it) => { const r = up().res[it.key] || {}; return it.route || r.route || P().routeOf(custOf(it, r)?.route) || P().routeOf(it.row.rte) || ""; };
+  function counts() {
+    const u = up(), an = u.an, n = { rows: an.rows, collapsed: an.collapsed, unique: an.items.length, ready: 0, attn: 0, kept: 0, out: 0, z02: 0, z01: 0 };
+    for (const it of an.items) {
+      const st = statusOf(it);
+      n[st]++;
+      if (st === "ready") n[routeOfItem(it) === "Z01" ? "z01" : "z02"]++;
+    }
+    return n;
+  }
+  const readyItems = () => up().an.items.filter((it) => statusOf(it) === "ready");
+  // Something answered, a date or the start changed: a preview made before is not saved (R02).
+  function touch(u = up()) { u.rev++; R().draft = null; }
+
+  // Stops already planned for a list customer (undelivered, any loaded week): the driver keeps that stop or
+  // adds another delivery; the address must match too, a code alone is not the same delivery (R01).
+  function markScheduled() {
+    const u = up(), pending = RT().allPlans().flatMap((p) => p.stops.filter((s) => s.status === "pending" && s.acc));
+    let added = 0;
+    for (const it of u.an.items) {
+      const c = custOf(it, u.res[it.key] || {});
+      const sched = it.k ? pending.filter((s) => P().normAcc(s.acc) === it.k && (P().sameAddress(s.addr, it.row.addr) || (c && P().sameAddress(s.addr, c.accountAddress)))) : [];
+      if (sched.length && !it.sched?.length && !u.res[it.key]?.sched) added++;
+      it.sched = sched.map((s) => ({ id: s.id, date: s.date, addr: s.addr }));
+    }
+    return added;
   }
 
-  function isResolved(it) {
-    const r = up().res[it.key];
-    if (!r) return false;
-    return { addr: !!r.addr, geo: !!(r.pos || r.skip), twin: !!r.pick, missing: !!r.route, noroute: !!r.route }[it.type];
-  }
-
-  /* ---------------- screens ---------------- */
-  const thisWeek = () => RT().mondayOf(RT().today());
-  const weekLabel = (w) => (w === thisWeek() ? `This week (${w})` : w === addDays(thisWeek(), 7) ? `Next week (${w})` : `Week of ${w}`);
-  const receivedFor = (week) => (R().lists || []).find((l) => l.week_start === week && l.status !== "replaced") || null;
-  const baseFor = (week) => (week === thisWeek() ? R().plan : week === addDays(thisWeek(), 7) ? R().next : null);
-
-  // list: start from a received list (Yes, plan my route / Plan route with this list).
+  /* ---------------- start, read, check (T01) ---------------- */
+  let sessions = 0;
+  // Each file (or received list) is a session; answers, dates and the start point are revisions. A late
+  // answer from an older session, revision or signed-in person changes nothing (R02).
+  const live = (u, sid) => up() === u && u.sid === sid && S()?.session?.userId === u.ownerId;
   function startUpload({ list = null } = {}) {
     if (navigator.onLine === false) return App.showResult(false, "Upload needs a connection", "No internet connection.", "Reading the list and planning need the internet. Your route on this phone is unchanged.");
-    const week = list ? list.week_start : thisWeek();
-    R().up = { week, list, file: list ? list.file_name : null, rows: list ? list.rows : null, kind: list ? "list" : "", pdf: null, pics: null, an: null, res: {}, dates: new Set(), same: true, startText: "", endText: "", editStart: !R().defaults, merge: null, busy: false, error: "" };
+    R().up = { sid: ++sessions, rev: 0, ownerId: S().session.userId, list, file: list ? list.file_name : null, rows: list ? list.rows : null, kind: list ? "list" : "", pdf: null, pics: null,
+      an: null, geo: "", res: {}, out: new Set(), dates: new Set(), month: localDate().slice(0, 7), q: "", shown: PAGE,
+      same: true, startText: "", endText: "", editStart: !R().defaults, busy: false, error: "", planning: false, saving: false, notice: "" };
     R().draft = null;
     R().editOrder = null;
     App.go("upload");
@@ -142,217 +184,339 @@
   }
 
   async function runAnalyze() {
-    const u = up();
-    u.busy = true; u.error = ""; u.an = null; u.res = {};
+    const u = up(), sid = ++sessions;
+    Object.assign(u, { sid, busy: true, error: "", an: null, geo: "", res: {}, out: new Set(), q: "", shown: PAGE, notice: "" });
+    touch(u);
     App.render();
     try {
-      let rows = u.rows;
-      // The driver's own file and a received list for the same week are merged (decision 34).
-      const received = u.list ? null : receivedFor(u.week);
-      if (received) {
-        const m = P().mergeLists(received.rows, rows);
-        u.merge = { from: received.sent_by_name, file: received.file_name, both: m.both, mine: m.mine, theirs: m.theirs, listId: received.id };
-        rows = m.rows;
-      } else u.merge = null;
-      u.an = await analyze(rows, baseFor(u.week));
-      const base = baseFor(u.week);
-      u.dates = new Set(base ? base.dates.filter((d) => d >= RT().today()) : []);
+      try { await RT().load(); } catch (error) { console.warn("Routes not read again; using this phone's copy:", error.message); }
+      if (!live(u, sid)) return;
+      const an = groupRows(u.rows);
+      const [byKey, choices] = await Promise.all([lookupCustomers(u.rows), addressChoices()]);
+      if (!live(u, sid)) return;
+      an.ctx = { byKey, choices };
+      an.items.forEach((it) => classify(it, an));
+      u.an = an;
+      markScheduled();
+      u.busy = false;
+      u.geo = "busy";
+      App.render(); // the names and the count show now; the map check goes on below them
+      await checkPositions(u, sid);
     } catch (error) {
+      if (!live(u, sid)) return;
       u.error = RT().reason(error);
+      if (u.an) u.geo = "failed";
     }
+    if (!live(u, sid)) return;
     u.busy = false;
     App.render();
+  }
+  // Positions of the list's customers: found once and kept on the customer (3.8). One customer the map
+  // services cannot answer for does not stop the list (2026-11-25): it is asked about, the saved position
+  // is used when there is one.
+  async function checkPositions(u, sid) {
+    const an = u.an, custs = [...new Map(an.items.flatMap((it) => (it.k && an.ctx.byKey.get(it.k)) || []).map((c) => [c.id, c])).values()];
+    const { found, unavailable, failed } = custs.length ? await RT().locateCustomers(custs) : { found: {}, unavailable: new Set(), failed: new Set() };
+    if (!live(u, sid)) return;
+    an.down = new Set();
+    for (const c of custs) {
+      const p = found[c.id];
+      if (p) Object.assign(c, { lat: p.lat, lng: p.lng, geoSource: p.source, curb: p.curb ?? null, curbFor: p.curbFor || "" });
+      else if (unavailable.has(c.id)) { Object.assign(c, { lat: null, lng: null }); an.down.add(c.id); } // no position known now
+      else if (failed.has(c.id)) { if (c.lat == null) an.down.add(c.id); } // the saved position, if any, is used
+      else if (p === null) Object.assign(c, { lat: null, lng: null }); // not found at its address now
+    }
+    an.located = new Set(custs.map((c) => c.id));
+    an.mapDown = an.down.size > 0 || failed.size > 0;
+    u.geo = "done";
   }
 
   App.onChange.routeFile = async (t) => {
     const file = t.files?.[0];
     t.value = "";
-    if (!file) return;
+    if (!file) return; // the file picker was closed: nothing changes
+    const u = up(), sid = u?.sid;
     let read;
     if (/\.pdf$/i.test(file.name)) App.snackbar(`Reading ${file.name}…`);
     try { read = await readFile(file); } catch (error) { read = { error: error.message }; }
+    if (!u || !live(u, sid)) return;
     if (read.scanned) return App.listPictures.fromPdf(read.scanned, file.name);
     if (read.error) return App.showResult(false, "List not read", read.error, "Check that it is the delivery list (Excel .xlsx, CSV or PDF with the customer codes and addresses).");
     useRows(read.rows, { file: file.name, kind: read.kind || "sheet", pdf: read.kind === "pdf" ? { pages: read.pages, rte: read.rte } : null });
   };
 
-  // Rows read from a file or from pictures (js/app/list_pictures.js) → Check the list.
+  // Rows read from a file or from pictures (js/app/list_pictures.js) → Check customers.
   function useRows(rows, { file, kind, pdf = null, pics = null }) {
     const u = up();
-    Object.assign(u, { file, rows, kind, pdf, pics, list: null });
+    Object.assign(u, { file, rows, kind, pdf, pics, list: null, dates: new Set() });
     if (App.S.screen !== "upload") App.go("upload");
     runAnalyze();
   }
 
+  /* ---------------- shared pieces of the screens (app and website) ---------------- */
+  const STEPS = ["Upload list", "Check customers", "Delivery dates", "Review allocation"];
+  const stepBar = (n) => `<div class="up-steps" aria-label="Step ${n} of 4: ${STEPS[n - 1]}">${STEPS.map((_, i) => `<span class="${i < n ? "on" : ""}"></span>`).join("")}</div><div class="up-step">Step ${n} of 4</div>`;
   // Italic rows of a PDF list: carryovers needing fills (decision 38).
   const carryChip = (row) => (row?.carry ? `<span class="chip brand" title="Carryover needing a fill (italic in the PDF)">Carryover</span>` : "");
-
-  // One customer of the list: name, address and the driver's button (decision 55).
-  function listRow(it, removed) {
-    const name = it.c?.accountName || it.row.name || it.row.pos;
-    const place = [it.addr || it.c?.accountAddress || it.row.addr, it.c?.city || it.row.city].filter(Boolean).join(", ");
-    const btn = removed ? `<button class="btn btn-sm btn-outline" data-action="putBack" data-key="${esc(it.key)}">Put back</button>`
-      : `<button class="btn btn-sm btn-outline" data-action="dropFromList" data-key="${esc(it.key)}" aria-label="Remove ${esc(name)}">${icon("trash", 16)}</button>`;
-    return `<div class="mini-row" style="align-items:center"><span class="grow" style="min-width:0"><b class="ellipsis" style="display:block">${esc(name)}</b><span class="small muted">${esc(place)}</span></span>${carryChip(it.row)}${btn}</div>`;
-  }
+  const itemName = (it) => { const r = up().res[it.key] || {}; return custOf(it, r)?.accountName || it.row.name || ""; };
+  const STATUS = { ready: ["ok", "Ready"], attn: ["warn", "Needs answer"], kept: ["", "Already planned"], out: ["", "Excluded"] };
 
   function attnCard(it) {
-    const u = up(), r = u.res[it.key] || {}, row = it.row, ok = isResolved(it);
-    const drop = `<button class="btn btn-sm btn-outline" data-action="dropFromList" data-key="${esc(it.key)}">${icon("trash", 14)} Remove</button>`;
+    const u = up(), r = u.res[it.key] || {}, row = it.row, q = question(it), ok = !q;
+    const drop = `<button class="btn btn-sm btn-outline" data-action="dropFromList" data-key="${esc(it.key)}">${icon("trash", 14)} Exclude</button>`;
     const opt = (field, val, label) => `<button class="btn btn-sm btn-outline" data-action="resolve" data-key="${esc(it.key)}" data-field="${field}" data-val="${esc(val)}">${label}</button>`;
-    const head = { missing: "Not in Customers", noroute: "Route is missing", addr: "Address is different", geo: "Location not found", twin: "Two customers" }[it.type];
-    let body = "", opts = "", done = "";
-    if (it.type === "missing") {
-      body = `<div class="small muted">${esc(row.pos)} · ${esc(row.addr)}${it.suggest ? ` · List says ${it.suggest}` : ""}</div>`;
-      opts = `${App.canAddCustomer() ? `<button class="btn btn-sm btn-primary" data-action="addFromList" data-key="${esc(it.key)}">${icon("plus", 14)} Add to customers</button>` : ""}${opt("route", "Z02", "Plan as Z02")}${opt("route", "Z01", "Plan as Z01")}`;
-      done = r.added ? `Added to Customers as ${r.route}` : `Planned as ${r.route}`;
-    } else if (it.type === "noroute") {
+    const kind = q || (it.sched?.length ? "sched" : needsPos(it, r) ? "geo" : it.type);
+    const head = { missing: "Not in Customers", noroute: "Route is missing", addr: "Address is different", geo: "Location not found", twin: "Two customers", conflict: "Listed twice, differently", sched: "Already planned" }[kind];
+    let body = "", opts = "";
+    if (q === "missing") {
+      body = `<div class="small muted">${esc(row.pos || "No code")} · ${esc(row.addr)}${it.suggest ? ` · List says ${it.suggest}` : ""}</div>`;
+      opts = `${App.canAddCustomer() && row.pos ? `<button class="btn btn-sm btn-primary" data-action="addFromList" data-key="${esc(it.key)}">${icon("plus", 14)} Add to customers</button>` : ""}${opt("route", "Z02", "Plan as Z02")}${opt("route", "Z01", "Plan as Z01")}`;
+    } else if (q === "noroute") {
       body = `<div class="small muted">${esc(row.pos)} · ${esc(row.addr)} · No Route in the list or in Customers</div>`;
       opts = `${opt("route", "Z02", "Z02 · plan it")}${opt("route", "Z01", "Z01 · plan it")}`;
-      done = `Planned as ${r.route}`;
-    } else if (it.type === "twin") {
+    } else if (q === "twin") {
       body = `<div class="small muted">${esc(row.pos)} matches two customers. Choose the one to use.</div>`;
       opts = it.matches.map((c) => opt("pick", c.id, `${esc(c.accountNumber)} · ${esc(c.accountAddress)}`)).join("");
-      const c = it.matches.find((x) => x.id === r.pick);
-      done = c ? `Using ${c.accountNumber}` : "";
-    } else if (it.type === "addr") {
+    } else if (q === "conflict") {
+      body = `<div class="small muted">${esc(row.pos)} is in the list ${it.variants.length} times with a different address or route. It is one customer: choose the row to use.</div>`;
+      opts = it.variants.map((v, i) => opt("variant", String(i), `${esc(v.addr)}${v.city ? `, ${esc(v.city)}` : ""} · ${esc(P().routeOf(v.rte) || "no route")}`)).join("");
+    } else if (q === "addr") {
       body = `<div class="cmp"><span>List</span><b>${esc(row.addr)}</b><span>Customers</span><b>${esc(it.c.accountAddress)}</b></div>`;
       opts = `${opt("addr", "list", "Use list address")}${opt("addr", "customer", "Use customer address")}${RT().canEditOthers() ? opt("addr", "update", "Update customer") : ""}`;
-      done = { list: "Using the list address", customer: "Using the customer address", update: "Customer address will be updated" }[r.addr] || "";
-    } else {
-      body = `<div class="small muted">${esc(row.pos)} · “${esc(it.addr || row.addr)}” ${it.down ? "could not be looked up: the map service is not answering right now. Plan it without a position, or try again later." : "could not be found on the map."}</div>
+    } else if (q === "geo") {
+      const c = custOf(it, r), down = u.an.down?.has(c.id);
+      body = `<div class="small muted">${esc(row.pos)} · “${esc(c.accountAddress)}” ${down ? "could not be looked up: the map service is not answering right now. Plan it without a position, or try again later." : "could not be found on the map."}</div>
         <div class="field" style="margin:8px 0 0"><label class="label" for="geo-${esc(it.key)}">Try the address written another way, or coordinates from Google Maps</label>
           <div class="row"><input class="input grow" id="geo-${esc(it.key)}" placeholder="e.g. 107 Burning Glass Road, Winnipeg or 51.14665, -100.04958" autocomplete="off"><button class="btn btn-sm btn-primary" data-action="geoTry" data-key="${esc(it.key)}">Find</button></div></div>`;
       opts = opt("skip", "1", "Plan without a position");
-      done = r.pos ? (r.stopOnly ? "Position set for this stop only" : "Position found and saved to Customers") : "Planned without a position (last stop of a day)";
+    } else if (q === "sched") {
+      body = `<div class="small muted">Already on your route: ${it.sched.map((s) => `${esc(s.date < RT().today() ? `not delivered, was ${RT().dayLabel(s.date)}` : RT().dayLabel(s.date))} · ${esc(s.addr)}`).join("; ")}.</div>`;
+      opts = `${opt("sched", "keep", "Keep that stop")}${opt("sched", "add", "Add another delivery")}`;
     }
+    const done = [
+      it.type === "missing" ? (r.added ? `Added to Customers as ${r.route}` : `Planned as ${r.route}`) : "",
+      it.type === "noroute" ? `Planned as ${r.route}` : "",
+      it.type === "twin" ? `Using ${custOf(it, r)?.accountNumber || ""}` : "",
+      it.variants.length > 1 && r.variant != null ? `Using ${it.row.addr}` : "",
+      it.type === "addr" ? { list: "Using the list address", customer: "Using the customer address", update: "Customer address will be updated" }[r.addr] : "",
+      r.pos ? (r.stopOnly ? "Position set for this stop only" : "Position found and saved to Customers") : r.skip ? "Planned without a position (last stop of a day)" : "",
+      r.sched === "keep" ? "Keeps the stop already planned: not planned again" : r.sched === "add" ? "Another delivery is planned" : "",
+    ].filter(Boolean).join(" · ");
     return `<div class="attn ${ok ? "done" : ""}">
-      <div class="attn-h"><span><b>${esc(row.name || it.c?.accountName || row.pos)}</b> ${carryChip(row)}</span><span class="chip ${ok ? "ok" : "warn"}">${ok ? `${icon("check", 12)} Done` : head}</span></div>
-      ${body}
+      <div class="attn-h"><span><b>${esc(itemName(it) || row.pos)}</b> ${carryChip(row)}</span><span class="chip ${ok ? "ok" : "warn"}">${ok ? `${icon("check", 12)} Done` : head}</span></div>
       ${ok ? `<div class="row" style="margin-top:8px"><span class="grow small"><b>${esc(done)}</b>${it.type === "addr" && r.addr !== "update" ? `<div class="muted">Remembered for this customer.</div>` : ""}</span><button class="btn btn-sm btn-outline" data-action="unresolve" data-key="${esc(it.key)}">Change</button>${drop}</div>`
-        : `<div class="opt-row">${opts}${drop}</div>${it.type === "addr" ? `<p class="hint">Your choice is remembered for this customer.</p>` : ""}`}
+        : `${body}<div class="opt-row">${opts}${drop}</div>${q === "addr" ? `<p class="hint">Your choice is remembered for this customer.</p>` : ""}`}
     </div>`;
   }
+  // Questions first (open ones on top), then the others, found by name or code; the count never changes with the search.
+  function listed() {
+    const u = up(), q = u.q.trim().toLowerCase();
+    const asked = u.an.items.filter((it) => it.type || it.variants.length > 1 || it.sched?.length || needsPos(it, u.res[it.key] || {}));
+    const askedOpen = asked.filter((it) => statusOf(it) === "attn"), askedDone = asked.filter((it) => statusOf(it) !== "attn" && statusOf(it) !== "out");
+    const rest = u.an.items.filter((it) => !asked.includes(it) && statusOf(it) !== "out");
+    const hit = (it) => !q || [itemName(it), it.row.pos, it.row.addr].some((x) => String(x || "").toLowerCase().includes(q));
+    return { attn: askedOpen.concat(askedDone), rest: rest.filter(hit), out: u.an.items.filter((it) => statusOf(it) === "out") };
+  }
+  function infoLines() {
+    const u = up(), a = u.an, n = (f) => a.items.filter(f).length;
+    return [
+      n((it) => it.fmt) ? `${n((it) => it.fmt)} address${n((it) => it.fmt) > 1 ? "es are" : " is"} only written differently (for example “1124 St Marys Road” and “1124 St Mary's Rd”). Matched automatically.` : "",
+      n((it) => it.inst) ? `${n((it) => it.inst)} code${n((it) => it.inst) > 1 ? "s" : ""} written with or without “-INST” matched to the customer.` : "",
+      n((it) => it.remembered) ? `${n((it) => it.remembered)} address difference${n((it) => it.remembered) > 1 ? "s" : ""} used your saved choice.` : "",
+      a.collapsed ? `${plural(a.collapsed, "row")} repeated a customer exactly and ${a.collapsed > 1 ? "were" : "was"} combined: each customer is counted once.` : "",
+      n((it) => it.row.carry) ? `${n((it) => it.row.carry)} carryover${n((it) => it.row.carry) > 1 ? "s" : ""} needing fills (italic in the PDF), marked Carryover. Planned like the others.` : "",
+      u.pdf ? `Read from the PDF: ${a.rows} rows on ${u.pdf.pages} page${u.pdf.pages > 1 ? "s" : ""}.${u.pdf.rte ? ` Route in the title: ${u.pdf.rte} (${P().routeOf(u.pdf.rte) || "none"}).` : ""}` : "",
+      u.pics ? `${u.pics.count ? `Customer codes read from ${u.pics.count} picture${u.pics.count > 1 ? "s" : ""} on this phone and checked by you` : "Customer codes typed in by you"}; name, address, city and route from Customers.` : "",
+      u.list ? `List from ${u.list.sent_by_name}, sent for the week of ${u.list.week_start}. You choose the delivery dates.` : "",
+      u.kind === "sheet" ? "Columns not used: Product, CO2-CC 1, CO2-CC 2." : "",
+    ].filter(Boolean);
+  }
+  const geoLine = () => {
+    const u = up();
+    if (u.geo === "busy") return `<div class="note-box" role="status"><span class="spin" aria-hidden="true"></span> Checking the customers' positions on the map… The names and the count above are final.</div>`;
+    if (u.geo === "failed") return `<div class="note-box warn" role="status">${icon("alert", 16)} The map check did not finish: ${esc(u.error)} <button class="btn btn-sm btn-outline" data-action="retryAnalyze">Try again</button></div>`;
+    if (u.an?.mapDown) return `<div class="note-box warn" role="status">${icon("alert", 16)} The map service did not answer for some customers. Saved positions are used; the others are asked about below.</div>`;
+    return "";
+  };
+  const fileRow = () => {
+    const u = up(), a = u.an;
+    return `<div class="file-row">${icon("file", 18)}<span class="grow"><b>${esc(u.file || "List")}</b> · ${plural(a.rows, "row")}${a.collapsed ? ` · ${plural(a.collapsed, "duplicate row")} combined` : ""}</span>${u.list ? "" : u.pics ? `<button class="btn btn-sm btn-outline" data-action="picsBack">Pictures</button>` : `<label class="btn btn-sm btn-outline" for="routeFile">Change file</label><input type="file" id="routeFile" accept="${FILE_TYPES}" hidden>`}</div>`;
+  };
+  const nextNote = () => {
+    const u = up(), n = counts();
+    if (u.geo === "busy") return "Checking positions…";
+    if (n.attn) return `${plural(n.attn, "customer")} to answer`;
+    if (!n.ready) return "No customer to plan";
+    return `${plural(n.ready, "customer")} ready · ${n.out} excluded${n.kept ? ` · ${n.kept} already planned` : ""}`;
+  };
+  const canChooseDates = () => { const u = up(), n = counts(); return u.geo === "done" && !n.attn && n.ready > 0; };
 
+  /* ---------------- step 1 and 2 (app) ---------------- */
   function renderUpload() {
     const u = up();
     if (!u) { setTimeout(() => App.go("route")); return ""; }
     const back = `<button class="back" data-action="cancelUpload">${icon("back", 20)} Route</button>`;
-    const weeks = [thisWeek(), addDays(thisWeek(), 7)];
-    const weekPick = u.list ? "" : `<div class="segmented" role="group" aria-label="Week" style="margin-bottom:12px">${weeks.map((w) => `<button class="${u.week === w ? "on" : ""}" data-action="upWeek" data-week="${w}">${w === weeks[0] ? "This week" : "Next week"}</button>`).join("")}</div>`;
     if (!u.rows) {
-      const received = receivedFor(u.week), base = baseFor(u.week);
-      return `${back}<div class="page-h"><h1>Upload List</h1></div>${weekPick}
+      return `${back}${stepBar(1)}<div class="page-h"><h1>Upload List</h1></div>
+        <p class="muted" style="margin:-6px 0 14px">Upload your delivery list. You choose the delivery dates after checking the customers.</p>
         <section class="card">
-          <p style="margin:0 0 12px">Choose the delivery list for ${esc(weekLabel(u.week).toLowerCase())}. The app reads the customer codes and plans the Z02 (local) and Z01 (long distance) customers.</p>
           <label class="upload-drop" for="routeFile" role="button">${icon("upload", 30)}<div style="font-weight:750;margin-top:6px">Choose file</div><div class="small muted">Excel (.xlsx), CSV or PDF</div></label>
           <input type="file" id="routeFile" accept="${FILE_TYPES}" hidden>
           ${App.native.available() ? `<button class="upload-drop" data-action="picsPick" style="margin-top:10px">${icon("image", 30)}<div style="font-weight:750;margin-top:6px">Read pictures</div><div class="small muted">Screenshots or photos of the list, one or more. You check what was read.</div></button>` : ""}
         </section>
-        ${received ? `<div class="note-box">You received a list from ${esc(received.sent_by_name)} for this week. Your file is compared with it and merged; customers in both lists are kept once.</div>`
-          : base && RT().activeStops(base).length ? `<div class="note-box">You already have a route this week. New customers are planned together with the undelivered stops.</div>` : ""}`;
+        <section class="card"><div class="card-h"><h2>What happens next</h2></div><ol class="up-next"><li>Check the customer names and the total.</li><li>Choose your delivery dates.</li><li>Review the allocation, then save.</li></ol></section>
+        <div class="note-box">Your route stays as it is while you prepare this list.</div>`;
     }
-    if (u.busy || !u.an) {
-      return `${back}<div class="page-h"><h1>Check the list</h1></div>
-        <div class="empty">${u.error ? esc(u.error) : "Reading the list and finding the customers on the map…"}</div>
+    if (!u.an) {
+      return `${back}${stepBar(2)}<div class="page-h"><h1>Check customers</h1></div>
+        <div class="empty" role="status">${u.error ? esc(u.error) : "Reading the list…"}</div>
         ${u.error ? `<button class="btn btn-primary block" data-action="retryAnalyze">Try again</button>` : ""}`;
     }
-    const a = u.an;
-    const info = [
-      a.fmt ? `${a.fmt} address${a.fmt > 1 ? "es are" : " is"} only written differently (for example “1124 St Marys Road” and “1124 St Mary's Rd”). Matched automatically.` : "",
-      a.inst ? `${a.inst} code${a.inst > 1 ? "s" : ""} written with or without “-INST” matched to the customer.` : "",
-      a.remembered ? `${a.remembered} address difference${a.remembered > 1 ? "s" : ""} used your saved choice.` : "",
-      a.dup ? `${a.dup} customer${a.dup > 1 ? "s are" : " is"} already in this week's route.` : "",
-      a.same ? `${a.same} customer${a.same > 1 ? "s appear" : " appears"} twice in the list and ${a.same > 1 ? "are" : "is"} planned once.` : "",
-      a.carry ? `${a.carry} carryover${a.carry > 1 ? "s" : ""} needing fills (italic in the PDF), marked Carryover. Planned like the others.` : "",
-      u.pdf ? `Read from the PDF: ${a.rows} rows on ${u.pdf.pages} page${u.pdf.pages > 1 ? "s" : ""}.${u.pdf.rte ? ` Route in the title: ${u.pdf.rte} (${P().routeOf(u.pdf.rte) || "none"}).` : ""}` : "",
-      u.pics ? `${u.pics.count ? `Customer codes read from ${u.pics.count} picture${u.pics.count > 1 ? "s" : ""} on this phone and checked by you` : "Customer codes typed in by you"}; name, address, city and route from Customers.` : "",
-      u.merge ? `Merged with the list from ${u.merge.from}: ${u.merge.both} in both, ${u.merge.mine} only in your file, ${u.merge.theirs} only in the received list.` : "",
-      u.list ? `List from ${u.list.sent_by_name} for the week of ${u.list.week_start}.` : "",
-      u.kind === "sheet" ? "Columns not used: Product, CO2-CC 1, CO2-CC 2." : "",
-    ].filter(Boolean);
-    const base = baseFor(u.week);
-    const extra = base ? base.stops.filter((s) => s.status === "pending").length : 0;
-    return `${back}
-      <div class="page-h"><h1>Check the list</h1><span class="sub">${esc(weekLabel(u.week))}</span></div>
-      <div class="file-row" style="margin-bottom:12px">${icon("file", 18)}<span class="grow"><b>${esc(u.file || "List")}</b>${u.merge ? ` + <b>${esc(u.merge.file)}</b>` : ""} · ${a.rows} rows</span>${u.list ? "" : u.pics ? `<button class="btn btn-sm btn-outline" data-action="picsBack">Pictures</button>` : `<label class="btn btn-sm btn-outline" for="routeFile">Change</label><input type="file" id="routeFile" accept="${FILE_TYPES}" hidden>`}</div>
-      <div class="grid3" style="margin-bottom:14px">
-        <div class="kmbox"><div class="k">Z02 · plan</div><div class="v">${a.z02.length}</div></div>
-        <div class="kmbox"><div class="k">Z01 · plan</div><div class="v">${a.z01.length}</div></div>
-        <div class="kmbox"><div class="k">To check</div><div class="v">${a.attn.length}</div></div>
+    const n = counts(), L = listed();
+    return `${back}${stepBar(2)}<div class="page-h"><h1>Check customers</h1></div>
+      ${fileRow()}
+      ${u.notice ? `<div class="note-box warn" role="alert">${icon("alert", 16)} ${esc(u.notice)}</div>` : ""}
+      <section class="card up-total">
+        <div class="up-big"><b class="num">${n.ready}</b> customer${n.ready === 1 ? "" : "s"} to schedule</div>
+        <div class="small muted">${plural(n.unique, "unique customer")}${n.attn ? ` · ${n.attn} to answer` : ""}${n.kept ? ` · ${n.kept} already planned` : ""}${n.out ? ` · ${n.out} excluded` : ""}</div>
+        <div class="grid3" style="margin-top:12px">
+          <div class="kmbox"><div class="k">Z02 · Local</div><div class="v">${n.z02}</div></div>
+          <div class="kmbox"><div class="k">Z01 · Long distance</div><div class="v">${n.z01}</div></div>
+          <div class="kmbox"><div class="k">To check</div><div class="v">${n.attn}</div></div>
+        </div>
+      </section>
+      ${geoLine()}
+      ${L.attn.length ? `<h2 class="sec-h">Needs attention</h2>${L.attn.map(attnCard).join("")}` : ""}
+      ${customerList(L)}
+      <div class="info-list">${infoLines().map((t) => `<div class="small muted">• ${esc(t)}</div>`).join("")}</div>`;
+  }
+  // One customer: name, code and address, the route, and Exclude (decision 55).
+  function custRow(it) {
+    const r = up().res[it.key] || {}, c = custOf(it, r), st = statusOf(it), z = routeOfItem(it);
+    const name = itemName(it) || "Name needs checking";
+    const place = [it.addr || c?.accountAddress || it.row.addr, c?.city || it.row.city].filter(Boolean).join(", ");
+    return `<div class="mini-row" style="align-items:center"><span class="grow" style="min-width:0"><b class="ellipsis" style="display:block">${esc(name)}</b><span class="small muted">${esc(it.row.pos || "No code")} · ${esc(place)}</span></span>${carryChip(it.row)}${z ? `<span class="chip ${z === "Z02" ? "brand" : ""}">${z}</span>` : ""}${st === "kept" ? `<span class="chip">Already planned</span>` : ""}
+      <button class="btn btn-sm btn-outline" data-action="dropFromList" data-key="${esc(it.key)}" aria-label="Exclude ${esc(name)}">${icon("trash", 16)}</button></div>`;
+  }
+  function customerList(L) {
+    const u = up(), shown = L.rest.slice(0, u.shown);
+    return `<section class="card"><div class="card-h"><h2>Customers</h2><span class="chip">${L.rest.length}</span></div>
+      <input class="input" id="upSearch" type="search" placeholder="Search name or account" value="${esc(u.q)}" autocomplete="off" aria-label="Search name or account" style="margin-bottom:6px">
+      ${shown.map(custRow).join("") || `<p class="muted small">${u.q ? "No customer matches the search." : "None."}</p>`}
+      ${L.rest.length > shown.length ? `<button class="btn btn-sm btn-outline block" style="margin-top:8px" data-action="upMore">Show more (${L.rest.length - shown.length})</button>` : ""}
+      </section>
+      ${L.out.length ? `<details class="fold" open><summary>Excluded · ${L.out.length} not planned</summary><div class="fold-b">${L.out.map((it) => `<div class="mini-row" style="align-items:center"><span class="grow" style="min-width:0"><b class="ellipsis" style="display:block">${esc(itemName(it) || it.row.pos)}</b><span class="small muted">${esc(it.row.pos)} · ${esc(it.row.addr)}</span></span><button class="btn btn-sm btn-outline" data-action="putBack" data-key="${esc(it.key)}">Put back</button></div>`).join("")}</div></details>` : ""}`;
+  }
+  App.onInput.upSearch = (t) => { const u = up(); u.q = t.value; u.shown = PAGE; u.page = 0; App.render(); };
+
+  /* ---------------- step 3: the calendar (T03) ---------------- */
+  // New stops go on days from the phone's own today on: not the open work day, which can be yesterday after midnight (R03).
+  const firstDay = () => localDate();
+  const monthName = (m) => parseLocalDate(`${m}-01`).toLocaleDateString("en-CA", { month: "long", year: "numeric" });
+  const otherMonth = (m, dir) => (dir < 0 ? addDays(`${m}-01`, -1) : addDays(`${m}-28`, 4)).slice(0, 7);
+  function calendar() {
+    const u = up(), m = u.month, first = `${m}-01`, lead = (parseLocalDate(first).getDay() + 6) % 7, min = firstDay();
+    const days = [];
+    for (let d = first; d.slice(0, 7) === m; d = addDays(d, 1)) days.push(d);
+    const cell = (d) => {
+      const on = u.dates.has(d), past = d < min, had = RT().stopsOn(d), wk = ["Sat", "Sun"].includes(weekday(d));
+      const label = `${longDate(d)}${d === min ? ", today" : ""}${on ? ", selected" : ""}${had ? `, ${plural(had, "stop")} already planned` : ""}${past ? ", past" : ""}`;
+      return `<button type="button" id="cal-${d}" class="${on ? "on" : ""} ${d === min ? "today" : ""} ${wk ? "wkend" : ""}" data-action="toggleDate" data-date="${d}" aria-pressed="${on}" aria-label="${esc(label)}" ${past ? "disabled" : ""}>
+        <b>${Number(d.slice(8))}</b>${had ? `<small>${had} stop${had === 1 ? "" : "s"}</small>` : d === min ? "<small>Today</small>" : ""}${on ? `<i aria-hidden="true">${icon("check", 10)}</i>` : ""}</button>`;
+    };
+    return `<div class="mcal-h"><button type="button" class="btn btn-sm btn-outline" data-action="calMonth" data-dir="-1" aria-label="Earlier month" ${m <= min.slice(0, 7) ? "disabled" : ""}>${icon("back", 16)}</button>
+        <b>${esc(monthName(m))}</b><button type="button" class="btn btn-sm btn-outline" data-action="calMonth" data-dir="1" aria-label="Later month">${icon("chev", 16)}</button></div>
+      <div class="mcal" role="group" aria-label="Delivery dates, ${esc(monthName(m))}">
+        ${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((x) => `<span class="mcal-wd" aria-hidden="true">${x.slice(0, App.web ? 3 : 1)}</span>`).join("")}
+        ${'<span aria-hidden="true"></span>'.repeat(lead)}${days.map(cell).join("")}
       </div>
-      ${a.attn.length ? `<h2 class="sec-h">Needs attention</h2>${a.attn.map(attnCard).join("")}` : ""}
-      <details class="fold" open><summary>Z02 · ${a.z02.length} to plan</summary><div class="fold-b">${a.z02.map((it) => listRow(it)).join("") || `<p class="muted small">None.</p>`}</div></details>
-      <details class="fold" open><summary>Z01 · ${a.z01.length} to plan</summary><div class="fold-b">${a.z01.map((it) => listRow(it)).join("") || `<p class="muted small">None.</p>`}</div></details>
-      ${a.removed.length ? `<details class="fold" open><summary>Removed · ${a.removed.length} not planned</summary><div class="fold-b">${a.removed.map((it) => listRow(it, true)).join("")}</div></details>` : ""}
-      ${extra ? `<div class="note-box">This week's ${extra} undelivered stop${extra > 1 ? "s are" : " is"} planned together with this list.</div>` : ""}
-      <div class="info-list">${info.map((t) => `<div class="small muted">• ${esc(t)}</div>`).join("")}</div>`;
+      <p class="hint">Tap to choose or clear a date. Dates do not have to be next to each other; other weeks and weekends are fine. Past dates cannot be chosen. “N stops”: stops already planned that day, which stay.</p>`;
   }
-
-  // Stops for the plan: the base plan's undelivered stops, then the list's Z02 and Z01 customers, each once.
-  function stopsToPlan(base, replacePending) {
-    const u = up(), a = u.an, out = [], seen = new Set();
-    const add = (s) => { const k = s.acc ? P().normAcc(s.acc) : `id:${s.id}`; if (seen.has(k)) return; seen.add(k); out.push(s); };
-    if (base && !replacePending) base.stops.filter((s) => s.status === "pending").forEach(add);
-    const extra = (row) => ({ product: row.product || "", rte: row.rte || "" });
-    a.z02.concat(a.z01).forEach(({ c, addr, row, useList }) => add(RT().mkStop(c, { addr, ...extra(row), needGeo: !!useList, ...(useList ? { city: row.city || c.city, prov: row.prov || c.province } : {}) })));
-    for (const it of a.attn) {
-      const r = u.res[it.key] || {};
-      if ((it.type === "missing" || it.type === "noroute") && r.route) {
-        const c = r.customer || it.c;
-        // The answer is kept as the stop's route for Start Delivery when Customers has none.
-        add(RT().mkStop(c || { acc: it.row.pos, name: it.row.name, addr: it.row.addr, city: it.row.city }, { ...extra(it.row), rte: it.row.rte || r.route, needGeo: !c || c.lat == null }));
-      }
-      if (it.type === "twin" && r.pick) {
-        const c = it.matches.find((x) => x.id === r.pick);
-        add(RT().mkStop(c, { addr: c.accountAddress, ...extra(it.row), needGeo: c.lat == null }));
-      }
-      if (it.type === "addr") add(RT().mkStop(it.c, { addr: r.addr === "customer" ? it.c.accountAddress : it.row.addr, ...extra(it.row), needGeo: r.addr !== "customer", ...(r.addr !== "customer" ? { city: it.row.city || it.c.city, prov: it.row.prov || it.c.province } : {}) }));
-      if (it.type === "geo") add(RT().mkStop(r.pos ? { ...it.c, lat: r.pos.lat, lng: r.pos.lng } : it.c, { addr: it.addr || it.c.accountAddress, ...extra(it.row), needGeo: false }));
-    }
-    return out;
+  const chosen = () => [...up().dates].sort();
+  function chosenHtml() {
+    const sel = chosen(), n = counts().ready;
+    return `<div class="up-tags">${sel.map((d) => `<button type="button" class="chip brand" data-action="toggleDate" data-date="${d}" aria-label="Remove ${esc(longDate(d))}">${esc(shortDate(d))} ${icon("x", 12)}</button>`).join("") || `<span class="muted small">No dates chosen yet.</span>`}</div>
+      <p class="small muted" style="margin:8px 0 0">${plural(n, "customer")} · ${plural(sel.length, "day")}${sel.length ? ` · about ${Math.ceil(n / sel.length)} per day (a count only; the allocation comes next)` : ""}</p>
+      <p class="sr-only" role="status" aria-live="polite">${plural(sel.length, "day")} chosen, ${plural(n, "customer")} to plan</p>`;
   }
-
-  function renderPlanSetup() {
-    const u = up();
-    if (!u?.an) { setTimeout(() => App.go("route")); return ""; }
-    const days = [0, 1, 2, 3, 4].map((i) => addDays(u.week, i));
-    const sel = [...u.dates].sort();
-    const n = stopsToPlan(baseFor(u.week), replacing()).length;
-    const def = R().defaults, useDef = def && !u.editStart;
-    const startHtml = useDef
+  function startHtml() {
+    const u = up(), def = R().defaults, useDef = def && !u.editStart;
+    return (useDef
       ? `<div class="kmbox row"><span class="grow"><b>${esc(def.start.name)}</b><div class="small muted">${def.end.name === def.start.name ? "Start and finish here" : `Finish: ${esc(def.end.name)}`}</div></span><span class="chip ok">Default</span></div>
          <button class="btn btn-sm btn-outline" style="margin-top:10px" data-action="editStart">Change</button>`
       : `<div class="field"><label class="label" for="spStart">Start point *</label><input class="input" id="spStart" value="${esc(u.startText)}" placeholder="e.g. 635 McPhillips St, Winnipeg" autocomplete="off"></div>
          <label class="toggle-row"><input type="checkbox" id="spSame" ${u.same ? "checked" : ""}> Finish at the same place</label>
-         ${u.same ? "" : `<div class="field"><label class="label" for="spEnd">Finish point *</label><input class="input" id="spEnd" value="${esc(u.endText)}" autocomplete="off"></div>`}`;
-    return `<button class="back" data-action="backToCheck">${icon("back", 20)} Check the list</button>
-      <div class="page-h"><h1>Delivery days</h1><span class="sub">${n} stop${n === 1 ? "" : "s"}</span></div>
-      <section class="card">
-        <div class="card-h"><h2>Choose the days</h2><span class="chip ${sel.length ? "brand" : ""}">${sel.length} day${sel.length === 1 ? "" : "s"}</span></div>
-        <div class="small muted" style="margin:0 0 6px">${esc(weekLabel(u.week))}</div>
-        <div class="cal">${days.map((d) => `<button class="${u.dates.has(d) ? "on" : ""} ${d === RT().today() ? "today" : ""}" data-action="toggleDate" data-date="${d}" ${d < RT().today() ? "disabled" : ""} aria-pressed="${u.dates.has(d)}"><small>${weekday(d)}</small>${d.slice(8)}</button>`).join("")}</div>
-        <p class="hint">${sel.length ? `One route per day: ${sel.map((d) => `<span style="white-space:nowrap">${RT().dayLabel(d)}</span>`).join(", ")}` : "Tap the days you will deliver. Days do not have to be next to each other."}</p>
-      </section>
-      <section class="card"><div class="card-h"><h2>Start and finish</h2></div>${startHtml}</section>`;
+         ${u.same ? "" : `<div class="field"><label class="label" for="spEnd">Finish point *</label><input class="input" id="spEnd" value="${esc(u.endText)}" autocomplete="off"></div>`}`)
+      + `<p class="hint">Weeks that already have a route keep their own start and finish.</p>`;
   }
-  App.onInput.spStart = (t) => { up().startText = t.value; };
-  App.onInput.spEnd = (t) => { up().endText = t.value; };
-  App.onChange.spSame = (t) => { up().same = t.checked; App.render(); };
+  function renderPlanSetup() {
+    const u = up();
+    if (!u?.an) { setTimeout(() => App.go("route")); return ""; }
+    const n = counts().ready;
+    return `<button class="back" data-action="backToCheck">${icon("back", 20)} Check customers</button>${stepBar(3)}
+      <div class="page-h"><h1>Delivery dates</h1></div>
+      <p class="muted" style="margin:-6px 0 14px">Pick the dates for these <b>${plural(n, "customer")}</b>.</p>
+      ${u.notice ? `<div class="note-box warn" role="alert">${icon("alert", 16)} ${esc(u.notice)}</div>` : ""}
+      <section class="card">
+        <div class="card-h"><h2>Select delivery dates</h2><span class="chip ${u.dates.size ? "brand" : ""}">${u.dates.size} / ${MAX_DAYS} days</span></div>
+        ${calendar()}
+      </section>
+      <section class="card"><div class="card-h"><h2>Selected dates</h2></div>${chosenHtml()}</section>
+      <section class="card"><div class="card-h"><h2>Start and finish</h2></div>${startHtml()}</section>`;
+  }
+  App.onInput.spStart = (t) => { up().startText = t.value; touch(); };
+  App.onInput.spEnd = (t) => { up().endText = t.value; touch(); };
+  App.onChange.spSame = (t) => { up().same = t.checked; touch(); App.render(); };
+  function toggleDate(d) {
+    const u = up(), x = d.date;
+    if (!ISO.test(x || "")) return;
+    if (u.dates.has(x)) u.dates.delete(x);
+    else {
+      if (x < firstDay()) return App.snackbar("Past dates cannot be chosen.");
+      if (u.dates.size >= MAX_DAYS) return App.snackbar(`Up to ${MAX_DAYS} delivery days at a time. Clear one first.`);
+      u.dates.add(x);
+    }
+    u.notice = "";
+    touch(u);
+    App.render();
+  }
+  // Dates that became the past while the screen was open (after midnight): the driver chooses again, nothing moves by itself.
+  function expired() {
+    const u = up(), past = chosen().filter((d) => d < firstDay());
+    if (!past.length) return false;
+    past.forEach((d) => u.dates.delete(d));
+    u.notice = `${past.map(shortDate).join(", ")} ${past.length > 1 ? "are" : "is"} now in the past and ${past.length > 1 ? "were" : "was"} taken off. Choose the dates again.`;
+    touch(u);
+    if (App.S.screen !== "planSetup") App.go("planSetup"); else App.render();
+    return true;
+  }
 
-  // A newer list for a week already planned from a list replaces the undelivered stops (decision 33).
-  const replacing = () => { const u = up(), base = baseFor(u.week); return !!(u.list && base?.listId && base.listId !== u.list.id); };
-
+  /* ---------------- step 4: allocation (T04) ---------------- */
+  // A stop for each ready customer, at the address the driver chose.
+  function stopOf(it) {
+    const r = up().res[it.key] || {}, c = custOf(it, r), list = atListAddress(it, r), extra = { product: it.row.product || "", rte: it.row.rte || r.route || "", itemKey: it.key, isNew: true };
+    const at = list ? { addr: it.row.addr, city: it.row.city || c?.city || "", prov: it.row.prov || c?.province || "" } : { addr: c.accountAddress };
+    const s = RT().mkStop(c || { acc: it.row.pos, name: it.row.name, addr: it.row.addr, city: it.row.city }, { ...at, ...extra, needGeo: list || (c?.lat == null && !r.skip && !r.pos) });
+    if (r.pos) Object.assign(s, { lat: r.pos.lat, lng: r.pos.lng, needGeo: false });
+    if (r.skip && !list) Object.assign(s, { lat: c?.lat ?? null, lng: c?.lng ?? null, needGeo: false });
+    return s;
+  }
   async function planRoute() {
-    const u = up(), dates = [...u.dates].sort();
-    const ownerAtStart = S().session.userId;
-    if (!dates.length) return;
+    const u = up(), rev = u.rev, sid = u.sid, dates = chosen(), owner = S().session.userId;
+    if (!dates.length || u.planning) return;
+    if (dates.length > MAX_DAYS || dates.some((d) => !ISO.test(d))) return App.showResult(false, "Dates not valid", `Choose 1 to ${MAX_DAYS} delivery dates.`);
+    if (expired()) return;
+    if (!readyItems().length) return App.showResult(false, "No customer to plan", "Every customer is excluded or already planned.");
     if (navigator.onLine === false) return App.showResult(false, "Planning needs a connection", "No internet connection.", "Your list and answers are kept. Try again when the connection is back.");
+    const ok = () => live(u, sid) && u.rev === rev && S().session.userId === owner;
     let start, end, typed = false;
     u.planning = true;
     RT().planning.begin();
     App.render();
     try {
+      // Earlier changes go up first, so the routes read now are the ones the batch is checked against.
+      await App.outbox.flush();
+      if (App.outbox.items().some((it) => it.kind.startsWith("route."))) throw new Error("Earlier route changes are still uploading. Try again in a moment.");
       if (R().defaults && !u.editStart) ({ start, end } = R().defaults);
       else {
         const st = (u.startText || "").trim(), en = (u.endText || "").trim();
@@ -363,14 +527,17 @@
         end = u.same ? start : await find(en);
         typed = true;
       }
-      const base = baseFor(u.week);
-      const plan = base ? JSON.parse(JSON.stringify(base)) : RT().newPlan(S().session.userId, u.week, start, end);
-      plan.start = start; plan.end = end;
-      const fresh = stopsToPlan(plan, replacing());
-      // A stop at the list's address (not the customer's) is looked up at that address.
-      // Never at the customer's old position. Not on the map (2026-11-29: Dauphin has no house numbers in
-      // the open map data) or the map service not answering: planned without a position (the last stop
-      // of a day, No position), like "Plan without a position" in Check the list.
+      await RT().load(); // the chosen weeks as they are on the server now (versions for the batch)
+      if (!ok()) return;
+      if (markScheduled()) {
+        u.notice = "Some customers were planned meanwhile (on another phone or by a supervisor). Answer them, then choose the dates again.";
+        touch(u);
+        return App.go("upload");
+      }
+      const fresh = readyItems().map(stopOf);
+      // A stop at the list's address (not the customer's) is looked up at that address, never at the
+      // customer's old position. Not on the map, or the map service not answering: planned without a
+      // position (the last stop of a day, No position), like "Plan without a position".
       const unplaced = [];
       for (const s of fresh.filter((x) => x.needGeo)) {
         s.lat = null; s.lng = null;
@@ -381,28 +548,30 @@
         if (p) Object.assign(s, { lat: p.lat, lng: p.lng });
         else unplaced.push(s.name);
       }
-      u.unplaced = unplaced;
       fresh.forEach((s) => { delete s.needGeo; });
-      if (replacing()) plan.stops.filter((s) => s.status === "pending").forEach((s) => { s.status = "removed"; });
-      const keep = plan.stops.filter((s) => s.status === "done" || (s.status === "removed" && base?.stops.some((b) => b.id === s.id)));
-      plan.stops = keep.concat(fresh);
-      plan.dates = [...new Set(plan.stops.filter((s) => s.status === "done").map((s) => s.date).concat(dates))].sort();
-      await RT().planDates(plan, dates, fresh);
+      if (!ok()) return;
+      // One plan to review over the chosen days: copies of the stops already on them, then the new ones.
+      const draft = { ...RT().newPlan(owner, RT().mondayOf(dates[0]), start, end), id: "draft", rev, upload: true, stops: [] };
+      for (const d of dates) {
+        const base = R().weeks[RT().mondayOf(d)];
+        if (base) draft.stops.push(...JSON.parse(JSON.stringify(base.stops.filter((s) => s.date === d && s.status !== "removed"))));
+      }
+      draft.stops.push(...fresh);
+      await RT().planNew(draft, dates, fresh);
+      if (!ok()) return;
+      u.unplaced = unplaced;
       u.estimated = RT().planning.estimated();
-      if (u.list) plan.listId = u.list.id;
-      else if (u.merge) plan.listId = u.merge.listId;
-      if (up() !== u || S().session.userId !== ownerAtStart) throw new Error("The list changed while planning. Please try again.");
-      R().draft = plan;
+      R().draft = draft;
       R().reviewDay = null;
       R().mode = "map";
       App.go("planReview");
     } catch (error) {
-      return App.showResult(false, "Route not planned", RT().reason(error), "Your list and answers are kept. Try again.");
+      if (ok()) return App.showResult(false, "Route not planned", RT().reason(error), "Your list and answers are kept. Try again.");
     } finally {
       u.planning = false;
       App.render();
     }
-    if (typed) {
+    if (typed && R().draft) {
       App.showConfirm({
         title: "Save as default?", msg: `Use “${start.name}”${end !== start ? ` and “${end.name}”` : ""} as your start and finish next time?`,
         okText: "Save as default", cancelText: "Not now",
@@ -410,7 +579,7 @@
           try {
             await App.data.call(sb().from("tdg_route_defaults").upsert({ owner_id: S().session.userId, start_point: start, end_point: end, updated_at: new Date().toISOString() }));
             R().defaults = { start, end };
-            up().editStart = false;
+            if (up()) up().editStart = false;
             RT().persist();
             App.snackbar("Saved as your default start point.");
           } catch (error) { App.snackbar(`Default not saved: ${RT().reason(error)}`); }
@@ -419,57 +588,82 @@
     }
   }
 
-  function renderPlanReview() {
+  // Per chosen day: the new stops from this list, the stops planned before, and the total.
+  function allocation() {
     const p = R().draft;
-    if (!p) { setTimeout(() => App.go("route")); return ""; }
-    const from = RT().today();
-    const dates = p.dates.filter((d) => d >= from);
-    const all = dates.map((d) => ({ d, L: RT().legs(p, d), list: RT().dayStops(p, d) }));
-    const count = all.reduce((t, x) => t + x.list.filter((s) => s.status !== "done").length, 0);
-    const sel = dates.includes(R().reviewDay) ? R().reviewDay : null;
-    const u = up(), notes = [u?.estimated ? RT().ESTIMATED : "", u?.unplaced?.length ? `No position for ${u.unplaced.join(", ")}: the address could not be looked up, so ${u.unplaced.length > 1 ? "they are the last stops" : "it is the last stop"} of a day.` : ""].filter(Boolean);
-    return `<button class="back" data-action="backToSetup">${icon("back", 20)} Delivery days</button>
-      <div class="page-h"><h1>Your route</h1><span class="sub num">${dates.length} day${dates.length > 1 ? "s" : ""} · ${count} stops</span></div>
-      ${notes.map((n) => `<div class="note-box warn" role="status">${icon("alert", 16)} ${esc(n)}</div>`).join("")}
-      ${RT().routeMap(p, sel ? [sel] : dates, "draft")}
+    return chosen().map((d) => { const list = RT().dayStops(p, d), added = list.filter((s) => s.isNew).length; return { d, list, added, before: list.length - added }; });
+  }
+  const reviewNotes = () => {
+    const u = up();
+    return [u?.estimated ? RT().ESTIMATED : "", u?.unplaced?.length ? `No position for ${u.unplaced.join(", ")}: the address could not be looked up, so ${u.unplaced.length > 1 ? "they are the last stops" : "it is the last stop"} of a day.` : ""].filter(Boolean)
+      .map((n) => `<div class="note-box warn" role="status">${icon("alert", 16)} ${esc(n)}</div>`).join("");
+  };
+  // A day's stops in route order; only the new ones can be held and slid (into another chosen day too).
+  const draftStops = (d, list) => `<div class="day-stops" ${RT().dropAttrs("draft", d)}>${list.length ? list.map((s, i) => `<button class="mini-stop ${s.status}" data-action="stopTap" data-id="${esc(s.id)}" data-owner="draft" ${s.status === "pending" ? RT().dragAttrs("draft", s) : ""}><span class="num-badge sm">${s.status === "done" ? icon("check", 12) : i + 1}</span><span class="grow ellipsis"><b>${esc(s.name)}</b> <span class="muted">${esc(s.addr)}</span></span>${s.isNew ? `<span class="chip ok">New</span>` : `<span class="chip">Planned before</span>`}${RT().srcChips(s)}</button>`).join("") : `<p class="muted small" style="margin:0">No new stops on this day: fewer customers than days.</p>`}</div>`;
+  function renderPlanReview() {
+    const p = R().draft, u = up();
+    if (!p || !u) { setTimeout(() => App.go(u ? "planSetup" : "route")); return ""; }
+    const all = allocation(), total = all.reduce((t, x) => t + x.added, 0);
+    const sel = p.dates.includes(R().reviewDay) ? R().reviewDay : null;
+    return `<button class="back" data-action="backToSetup">${icon("back", 20)} Delivery dates</button>${stepBar(4)}
+      <div class="page-h"><h1>Review allocation</h1></div>
+      <p class="muted" style="margin:-6px 0 10px">${plural(total, "customer")} · ${plural(all.length, "delivery day")}. <span class="chip ok">${total} / ${counts().ready} allocated</span></p>
+      ${all.some((x) => x.before) ? `<div class="note-box">Stops planned before stay on their dates in their order. New stops are added to the chosen days.</div>` : ""}
+      ${reviewNotes()}
+      ${RT().routeMap(p, sel ? [sel] : p.dates, "draft")}
       <div class="legend" role="group" aria-label="Show on map">
         <button class="chip ${sel ? "" : "on"}" data-action="reviewDay" data-date="">All days</button>
-        ${all.map(({ d, list }) => `<button class="chip ${sel === d ? "on" : ""}" style="--dc:${RT().dayColor(p, d)}" data-action="reviewDay" data-date="${d}"><span class="day-dot"></span>${d === from ? "Today" : RT().dayLabel(d)} · ${list.length}</button>`).join("")}</div>
-      ${all.map(({ d, L, list }) => `<section class="card plan-day" style="--dc:${RT().dayColor(p, d)}">
-        <div class="card-h"><h2><span class="day-dot"></span>${d === from ? "Today" : weekday(d)} <span class="num">${d}</span></h2><span class="muted small num">${list.length} stops · ${RT().fmtKm(L.m)} km · ${RT().fmtDur(L.s)}</span></div>
-        ${RT().planningInfo(p, d)}
-        <div class="day-stops" ${RT().dropAttrs("draft", d)}>${list.length ? list.map((s, i) => `<button class="mini-stop ${s.status}" data-action="stopTap" data-id="${esc(s.id)}" data-owner="draft" ${s.status === "pending" ? RT().dragAttrs("draft", s) : ""}><span class="num-badge sm">${s.status === "done" ? icon("check", 12) : i + 1}</span><span class="grow ellipsis"><b>${esc(s.name)}</b> <span class="muted">${esc(s.addr)}</span></span>${RT().srcChips(s)}</button>`).join("") : `<p class="muted small" style="margin:0">No stops.</p>`}</div>
-        ${RT().canChangeDay(p, d) ? RT().changeDayBtn(d, "draft", "btn btn-sm btn-outline block") : ""}
-      </section>`).join("")}
-      <button class="btn btn-outline block" data-action="replanDraft">${icon("update", 18)} Re-plan</button>
-      <p class="hint" style="text-align:center">Hold a stop and slide it to change the order, or into another day. Tap a stop to move it or remove it. Driving times only.</p>`;
+        ${all.map(({ d, list }) => `<button class="chip ${sel === d ? "on" : ""}" style="--dc:${RT().dayColor(p, d)}" data-action="reviewDay" data-date="${d}"><span class="day-dot"></span>${RT().dayLabel(d)} · ${list.length}</button>`).join("")}</div>
+      ${all.map(({ d, list, added, before }) => { const L = RT().legs(p, d); return `<section class="card plan-day" style="--dc:${RT().dayColor(p, d)}">
+        <div class="card-h"><h2><span class="day-dot"></span>${esc(shortDate(d))} <span class="num muted small">${d}</span></h2><span class="chip ${added ? "ok" : ""}">${added} new</span></div>
+        <div class="grid3 up-dayn"><div><b class="num">${added}</b><small>From this list</small></div><div><b class="num">${before}</b><small>Planned before</small></div><div><b class="num">${list.length}</b><small>Total stops</small></div></div>
+        <p class="hint num">${RT().fmtKm(L.m)} km · ${RT().fmtDur(L.s)} driving (estimate for review)</p>
+        ${draftStops(d, list)}
+      </section>`; }).join("")}
+      <button class="btn btn-outline block" data-action="replanDraft">${icon("update", 18)} Plan the new customers again</button>
+      <p class="hint" style="text-align:center">Hold a new stop and slide it to change the order, or into another chosen day. Driving times only.</p>`;
   }
+  const replanDraft = () => App.showConfirm({ title: "Plan again?", okText: "Plan again", msg: "The new customers are split over the chosen days again. Your changes in this preview are replaced. Stops planned before do not change.", onOk: planRoute });
 
-  const replanDraft = () => RT().confirmReplan(doReplanDraft);
-  async function doReplanDraft() {
-    const original = R().draft, snapshot = JSON.stringify(original), p = JSON.parse(snapshot), u = up();
-    RT().planning.begin();
-    try {
-    const dates = p.dates.filter((d) => d >= RT().today() && (!u || u.dates.has(d) || p.stops.some((s) => s.date === d && s.status === "pending")));
-    const pend = p.stops.filter((s) => s.status === "pending");
-    await App.syncRegion(); // customers' positions changed since the last download
-    RT().takeManualPos(pend);
-    await RT().ensureCosts([p.start, p.end, ...pend]);
-    await RT().planDates(p, dates, pend);
-    if (R().draft !== original || JSON.stringify(original) !== snapshot) throw new Error("The route changed while planning. Please try again.");
-    R().draft = p;
-    if (u) u.estimated = RT().planning.estimated();
-    App.render();
-    App.snackbar(RT().planning.estimated() ? "Re-planned with estimated driving times." : "Re-planned.");
-    } catch (error) { App.showResult(false, "Route not re-planned", RT().reason(error), "Your previous plan is unchanged."); }
+  /* ---------------- save (T05) ---------------- */
+  // The chosen days back into their weeks: each week that gets a new stop is saved; the stops planned
+  // before keep their day and only their place in it changes. All weeks go up as one batch.
+  function weekPlans(draft) {
+    const owner = S().session.userId, u = up(), out = [];
+    for (const w of [...new Set(draft.dates.map(RT().mondayOf))].sort()) {
+      const days = draft.dates.filter((d) => RT().mondayOf(d) === w), mine = draft.stops.filter((s) => days.includes(s.date));
+      const fresh = mine.filter((s) => s.isNew);
+      if (!fresh.length) continue; // a chosen day without a new stop makes no plan and changes none
+      const base = R().weeks[w];
+      const p = base ? JSON.parse(JSON.stringify(base)) : RT().newPlan(owner, w, draft.start, draft.end);
+      const placed = new Map(mine.map((s) => [s.id, s]));
+      p.stops.forEach((s) => { const x = placed.get(s.id); if (x && x.date === s.date) s.seq = x.seq; });
+      p.stops.push(...fresh.map(({ isNew, itemKey, ...s }) => s));
+      p.dates = [...new Set([...p.dates, ...fresh.map((s) => s.date)])].sort();
+      if (u.list) p.listId = u.list.id;
+      out.push(p);
+    }
+    return out;
   }
-
+  // Every ready customer exactly once, on a chosen day, in the week of its date (R01, R03).
+  function checkDraft(draft) {
+    const u = up(), want = readyItems().map((it) => it.key).sort(), fresh = draft.stops.filter((s) => s.isNew);
+    if (JSON.stringify(fresh.map((s) => s.itemKey).sort()) !== JSON.stringify(want)) return "The plan does not have every customer of the list exactly once.";
+    if (fresh.some((s) => s.status !== "pending" || !u.dates.has(s.date))) return "A new stop is not on one of the chosen dates.";
+    return "";
+  }
   async function saveRoute() {
-    const u = up(), plan = R().draft;
-    if (!plan) return;
+    const u = up(), draft = R().draft;
+    if (!u || !draft || u.saving) return;
+    if (draft.rev !== u.rev) { R().draft = null; App.go("planSetup"); return App.snackbar("The list or the dates changed. Preview the allocation again."); }
+    if (expired()) return;
+    const bad = checkDraft(draft);
+    if (bad) return App.showResult(false, "Route not saved", bad, "Go back to Delivery dates and preview again.");
+    u.saving = true;
+    App.render();
     // Address answers: remembered per driver and customer; "Update customer" changes the customer.
     try {
-      for (const it of u.an.attn) {
+      for (const it of readyItems()) {
         const r = u.res[it.key];
         if (it.type !== "addr" || !r) continue;
         if (r.addr === "update") {
@@ -481,101 +675,101 @@
         }
       }
     } catch (error) {
+      u.saving = false;
+      App.render();
       return App.showResult(false, "Route not saved", RT().reason(error), "Your plan is kept. Tap Save route again.");
     }
-    const week = u.week, current = week === thisWeek();
-    if (current) R().plan = plan; else R().next = plan;
-    R().draft = null; R().up = null; R().tab = "mine";
-    R().day = current ? (plan.dates.includes(RT().today()) ? RT().today() : plan.dates.find((d) => d >= RT().today())) : null;
-    const listId = u.list?.id || u.merge?.listId;
-    if (listId) {
-      App.outbox.add("route.listAnswer", { id: listId, status: "planned" });
-      const l = R().lists.find((x) => x.id === listId);
-      if (l) l.status = "planned";
+    const plans = weekPlans(draft), dates = chosen(), added = draft.stops.filter((s) => s.isNew).length;
+    const res = await RT().commitBatch(plans, { listId: u.list?.id || null });
+    u.saving = false;
+    if (res.state === "conflict") {
+      touch(u);
+      u.notice = "Your route was changed meanwhile, on another phone or by a supervisor. Nothing was saved. Preview again to plan with the latest route.";
+      App.go("planSetup");
+      return App.showResult(false, "Route not saved", res.message, u.notice);
     }
-    App.go(current ? "route" : "nextWeek");
-    const n = plan.stops.filter((s) => s.status === "pending").length;
-    const days = plan.dates.filter((d) => d >= RT().today()).length;
-    await RT().commit([plan], {
-      title: current ? "Route saved" : "Next week's route saved",
-      detail: `${n} stop${n === 1 ? "" : "s"} over ${days} day${days > 1 ? "s" : ""}.${current && plan.dates.includes(RT().today()) ? " Today's Route is on the Today screen." : ""}`,
-    });
+    if (res.state === "failed") { App.render(); return App.showResult(false, "Route not saved", RT().reason(res.error), "Nothing was saved. Your preview is kept: tap Save route again, or go back and preview again."); }
+    const used = dates.filter((d) => draft.stops.some((s) => s.isNew && s.date === d));
+    R().draft = null; R().up = null; R().tab = "mine";
+    R().day = used.find((d) => d >= RT().today()) || used[0];
+    App.go("route");
+    const detail = `${plural(added, "new stop")} over ${plural(used.length, "day")}: ${used.map(RT().dayLabel).join(", ")}. Stops planned before keep their days and order.${used.includes(RT().today()) ? " Today's Route is on the Today screen." : ""}`;
+    if (res.state === "saved") App.showResult(true, "Route saved", "Saved to Supabase.", detail);
+    else App.showResult(false, "Route saved on this phone", RT().reason(res.error), `${detail} It uploads automatically when the connection is back.`);
   }
 
   /* ---------------- customers the driver takes off the list (decision 55) ---------------- */
-  // Moved out of Z02, Z01 or Needs attention, so they are not planned, not asked about and their answers not saved.
-  function dropFromList(d) {
-    const a = up().an;
-    for (const group of ["z02", "z01", "attn"]) {
-      const i = a[group].findIndex((x) => x.key === d.key);
-      if (i >= 0) { a.removed.push({ ...a[group].splice(i, 1)[0], group }); break; }
-    }
-    App.render();
-  }
-  function putBack(d) {
-    const a = up().an, i = a.removed.findIndex((x) => x.key === d.key);
-    if (i < 0) return;
-    const { group, ...it } = a.removed.splice(i, 1)[0];
-    a[group].push(it);
-    App.render();
-  }
+  // Excluded: not planned, not asked about and their answers not saved; put back, they are checked again.
+  function dropFromList(d) { up().out.add(d.key); touch(); App.render(); }
+  function putBack(d) { up().out.delete(d.key); touch(); App.render(); }
 
-  /* ---------------- answers in Needs attention ---------------- */
+  /* ---------------- answers ---------------- */
   function resolve(d) {
-    const u = up();
+    const u = up(), it = u.an.items.find((x) => x.key === d.key);
+    if (!it) return;
     u.res[d.key] = { ...(u.res[d.key] || {}), [d.field]: d.field === "skip" ? true : d.val };
+    if (d.field === "variant") { it.row = it.variants[Number(d.val)] || it.row; classify(it, u.an); markScheduled(); }
+    touch(u);
+    App.render();
+  }
+  function unresolve(d) {
+    const u = up(), it = u.an.items.find((x) => x.key === d.key);
+    delete u.res[d.key];
+    if (it && it.variants.length > 1) { it.row = it.variants[0]; classify(it, u.an); markScheduled(); }
+    touch(u);
     App.render();
   }
   async function geoTry(d) {
-    const it = up().an.attn.find((x) => x.key === d.key);
+    const u = up(), sid = u.sid, it = u.an.items.find((x) => x.key === d.key), c = custOf(it, u.res[it.key] || {});
     const text = ($(`#geo-${CSS.escape(d.key)}`)?.value || "").trim();
     if (!text) return App.snackbar("Type the address first.");
     // Saved on the customer for every driver, logged like a position fixed by hand (decision 15).
     const toCustomer = async (p) => {
-      const { data } = await App.data.call(sb().rpc("tdg_customer_set_position", { p_customer_id: it.c.id, p_lat: p.lat, p_lng: p.lng }));
-      App.data.putCustomer({ ...it.c, lat: data.lat, lng: data.lng, geoSource: "manual" }, S().loc?.prov || "");
+      const { data } = await App.data.call(sb().rpc("tdg_customer_set_position", { p_customer_id: c.id, p_lat: p.lat, p_lng: p.lng }));
+      App.data.putCustomer({ ...c, lat: data.lat, lng: data.lng, geoSource: "manual" }, S().loc?.prov || "");
       return { lat: data.lat, lng: data.lng };
     };
+    const answer = (res) => { if (!live(u, sid)) return; u.res[d.key] = { ...(u.res[d.key] || {}), ...res }; touch(u); App.render(); };
     // Coordinates (decision 67) are shown on the map first; for the list's address they are this stop's only (decision 68).
     if (P().looksLikeCoords(text)) {
-      const u = up(), stopOnly = !!it.addr && !P().sameAddress(it.addr, it.c.accountAddress);
-      const err = RT().confirmCoords(text, { title: `Position · ${esc(it.row.name || it.c.accountName)}`, note: stopOnly ? "It is used for this stop only." : "It is saved to Customers for every driver.",
+      const stopOnly = atListAddress(it, u.res[it.key] || {}) || (!!it.addr && !P().sameAddress(it.addr, c.accountAddress));
+      const err = RT().confirmCoords(text, { title: `Position · ${esc(itemName(it))}`, note: stopOnly ? "It is used for this stop only." : "It is saved to Customers for every driver.",
         save: async (p) => {
-          try { u.res[d.key] = { pos: stopOnly ? p : await toCustomer(p), stopOnly }; } catch (error) { App.sheetBusy(false); return App.sheetErr(`Not saved: ${RT().reason(error)}`); }
-          App.closeSheet(false);
-          App.render();
+          try { const pos = stopOnly ? p : await toCustomer(p); App.closeSheet(false); answer({ pos, stopOnly }); } catch (error) { App.sheetBusy(false); return App.sheetErr(`Not saved: ${RT().reason(error)}`); }
         } });
       return err && App.snackbar(err);
     }
     try {
-      const p = await RT().geocodeText(/\d/.test(text) && !/,/.test(text) ? `${text}, ${it.c.city || "Winnipeg"}` : text);
+      const p = await RT().geocodeText(/\d/.test(text) && !/,/.test(text) ? `${text}, ${c.city || "Winnipeg"}` : text);
       if (!p) return App.snackbar(`“${text}” was not found either.`);
-      up().res[d.key] = { pos: await toCustomer(p) };
-      App.render();
+      answer({ pos: await toCustomer(p) });
     } catch (error) { App.snackbar(`Not found: ${RT().reason(error)}`); }
   }
   function addFromList(d) {
-    const it = up().an.attn.find((x) => x.key === d.key);
+    const u = up(), sid = u.sid, it = u.an.items.find((x) => x.key === d.key);
     // "WINNIPEG" in a PDF list → "Winnipeg", as in Customers.
     const city = it.row.city === it.row.city.toUpperCase() ? it.row.city.toLowerCase().replace(/\b[a-z]/g, (ch) => ch.toUpperCase()) : it.row.city;
     App.customers.openNew({ accountNumber: it.row.pos, accountName: it.row.name, accountAddress: P().stripUnit(it.row.addr), city, province: it.row.prov, route: it.suggest || "Z02" }, (c) => {
-      up().res[d.key] = { added: true, route: P().routeOf(c.route) || "Z02", customer: c };
+      if (!live(u, sid)) return;
+      u.res[d.key] = { added: true, route: P().routeOf(c.route) || "Z02", customer: c };
+      touch(u);
       App.render();
     });
   }
 
   /* ---------------- lists from a Supervisor, Manager or Admin (decisions 31-34) ---------------- */
-  // Route tab: every list for this week and later, and next week's route. Today: only new lists.
+  // Route tab: every list for this week and later, and the later weeks' routes. Today: only new lists.
   function listCards({ onlyNew = false } = {}) {
     if (!App.canRecord()) return "";
     const lists = (R().lists || []).filter((l) => (onlyNew ? l.status === "new" : l.status !== "replaced"));
     return lists.map((l) => {
-      const plan = baseFor(l.week_start);
       if (l.status === "new") {
+        // A route of this week or later planned from a list that is no longer current: replaced by a newer one.
+        const mon = RT().mondayOf(RT().today()), replaces = RT().allPlans().some((p) => p.weekStart >= mon && p.listId && p.listId !== l.id && !R().lists.some((x) => x.id === p.listId));
         return `<section class="card inbox-card" aria-label="New delivery list">
           <div class="card-h"><h2>New delivery list</h2><span class="chip brand">Week of ${esc(l.week_start)}</span></div>
           <p style="margin:0 0 4px"><b>${esc(l.sent_by_name)}</b> sent you a list with ${l.rows.length} customers.</p>
-          <p class="muted small" style="margin:0 0 12px">${plan?.listId && plan.listId !== l.id ? "It replaces the earlier list. You already planned this week with that list. Plan again with this one?" : "Let the system plan your route?"}</p>
+          <p class="muted small" style="margin:0 0 12px">${replaces ? "It replaces the earlier list, which you already planned. Customers already on your route show as Already planned. " : ""}Check the customers, choose the delivery dates and let the system plan your route?</p>
           <div class="grid2"><button class="btn btn-outline" data-action="listNo" data-id="${esc(l.id)}">No, keep the list</button><button class="btn btn-primary" data-action="listYes" data-id="${esc(l.id)}">Yes, plan my route</button></div>
           <button class="btn btn-sm btn-outline block" style="margin-top:8px" data-action="listView" data-id="${esc(l.id)}">${icon("list", 16)} View the list</button>
         </section>`;
@@ -585,19 +779,22 @@
         <p class="muted small" style="margin:0 0 10px">From ${esc(l.sent_by_name)} · week of ${esc(l.week_start)} · ${l.rows.length} customers</p>
         <div class="grid2"><button class="btn btn-outline" data-action="listView" data-id="${esc(l.id)}">View list</button><button class="btn btn-primary" data-action="listYes" data-id="${esc(l.id)}">${l.status === "planned" ? "Plan again" : "Plan route"}</button></div>
       </section>`;
-    }).join("") + (onlyNew ? "" : nextWeekCard());
+    }).join("") + (onlyNew ? "" : laterCards());
   }
   const todayCards = () => listCards({ onlyNew: true });
 
-  function nextWeekCard() {
-    const np = R().next;
-    if (!App.canRecord() || !np || !RT().activeStops(np).length) return "";
-    const n = RT().activeStops(np).length;
-    return `<section class="card" aria-label="Next week">
-      <div class="card-h"><h2>Next week's route</h2><span class="chip ok">${np.dates.length} days · ${n} stops</span></div>
-      <p class="muted small" style="margin:0 0 10px">${np.dates.map(RT().dayLabel).join(", ")}. It becomes your route on ${RT().dayLabel(np.dates[0])}.</p>
-      <button class="btn btn-outline block" data-action="tab" data-screen="nextWeek">View next week</button>
-    </section>`;
+  // Routes of the weeks after this one: next week opens its own page, later weeks the Route page.
+  function laterCards() {
+    if (!App.canRecord()) return "";
+    const mon = RT().mondayOf(RT().today());
+    return RT().allPlans().filter((p) => p.weekStart > mon && RT().activeStops(p).length).sort((a, b) => a.weekStart.localeCompare(b.weekStart)).map((p) => {
+      const n = RT().activeStops(p).length, next = p.weekStart === addDays(mon, 7);
+      return `<section class="card" aria-label="${esc(RT().weekName(p.weekStart))}">
+        <div class="card-h"><h2>${esc(RT().weekName(p.weekStart))}'s route</h2><span class="chip ok">${plural(p.dates.length, "day")} · ${n} stops</span></div>
+        <p class="muted small" style="margin:0 0 10px">${p.dates.map(RT().dayLabel).join(", ")}.</p>
+        ${next ? `<button class="btn btn-outline block" data-action="tab" data-screen="nextWeek">View next week</button>` : `<button class="btn btn-outline block" data-action="routeWeek" data-week="${p.weekStart}">View the week</button>`}
+      </section>`;
+    }).join("");
   }
   function listView(d) {
     const l = R().lists.find((x) => x.id === d.id);
@@ -640,33 +837,44 @@
   /* ---------------- wiring ---------------- */
   Object.assign(App.SCREENS, { upload: renderUpload, planSetup: renderPlanSetup, planReview: renderPlanReview, nextWeek: renderNextWeek });
   App.actionbars = App.actionbars || {};
+  const bar = (note, btn, back = "") => `<span class="grow small">${note}</span>${back}${btn}`;
   App.actionbars.upload = () => {
     const u = up();
     if (!u?.an || u.busy) return "";
-    const left = u.an.attn.filter((it) => !isResolved(it)).length;
-    const nothing = !left && !stopsToPlan(baseFor(u.week), replacing()).length;
-    return `<span class="grow small">${left ? `<b>${left}</b> to answer` : nothing ? "Nothing to plan" : "All checked"}</span>
-      <button class="btn btn-primary" data-action="toDates" ${left || nothing ? "disabled" : ""}>Next: Days ${icon("chev", 16)}</button>`;
+    return bar(esc(nextNote()), `<button class="btn btn-primary" data-action="toDates" ${canChooseDates() ? "" : "disabled"}>Choose delivery dates ${icon("chev", 16)}</button>`,
+      App.web ? `<button class="btn btn-outline" data-action="cancelUpload">Cancel upload</button>` : "");
   };
-  App.actionbars.planSetup = () => `<button class="btn btn-primary block lg" data-action="planRoute" ${up()?.dates.size && !up().planning ? "" : "disabled"}>${up()?.planning ? "Planning…" : "Plan route"}</button>`;
-  App.actionbars.planReview = () => `<button class="btn btn-primary block lg" data-action="saveRoute">Save route</button>`;
+  App.actionbars.planSetup = () => {
+    const u = up();
+    if (!u?.an) return "";
+    const n = counts().ready, ok = u.dates.size && !u.planning && n;
+    return bar(`${plural(n, "customer")} · ${plural(u.dates.size, "day")} chosen`, `<button class="btn btn-primary" data-action="planRoute" ${ok ? "" : "disabled"}>${u.planning ? "Planning…" : `Preview allocation ${icon("chev", 16)}`}</button>`,
+      App.web ? `<button class="btn btn-outline" data-action="backToCheck">${icon("back", 16)} Back</button>` : "");
+  };
+  App.actionbars.planReview = () => {
+    const u = up(), p = R().draft;
+    if (!u || !p) return "";
+    return bar(`${plural(p.stops.filter((s) => s.isNew).length, "new customer")} · stops planned before keep their dates`, `<button class="btn btn-primary" data-action="saveRoute" ${u.saving ? "disabled" : ""}>${u.saving ? "Saving…" : `Save route ${icon("check", 16)}`}</button>`,
+      App.web ? `<button class="btn btn-outline" data-action="backToSetup">${icon("back", 16)} Back</button>` : "");
+  };
 
   Object.assign(App.ACTIONS, {
     startUpload: () => startUpload(),
-    upWeek: (d) => { const u = up(); u.week = d.week; u.dates = new Set(); App.render(); },
     retryAnalyze: runAnalyze,
     cancelUpload: () => { R().up = null; R().draft = null; App.go("route"); },
     resolve,
-    unresolve: (d) => { delete up().res[d.key]; App.render(); },
+    unresolve,
     geoTry,
     addFromList,
     dropFromList,
     putBack,
-    toDates: () => App.go("planSetup"),
+    upMore: () => { up().shown += PAGE; App.render(); },
+    toDates: () => { if (!canChooseDates()) return; const u = up(); u.notice = ""; if (u.list && !u.dates.size && u.list.week_start > localDate()) u.month = u.list.week_start.slice(0, 7); App.go("planSetup"); },
     backToCheck: () => App.go("upload"),
     backToSetup: () => App.go("planSetup"),
-    toggleDate: (d) => { const s = up().dates; if (s.has(d.date)) s.delete(d.date); else s.add(d.date); App.render(); },
-    editStart: () => { up().editStart = true; App.render(); },
+    toggleDate,
+    calMonth: (d) => { const u = up(), m = otherMonth(u.month, Number(d.dir)); if (m >= firstDay().slice(0, 7)) u.month = m; App.render(); },
+    editStart: () => { up().editStart = true; touch(); App.render(); },
     planRoute,
     reviewDay: (d) => { R().reviewDay = d.date || null; App.render(); },
     replanDraft,
@@ -676,5 +884,10 @@
     listView,
   });
 
-  App.routeUpload = { listCards, todayCards, readFile, analyze, lookupCustomers, useRows, FILE_TYPES };
+  App.routeUpload = { listCards, todayCards, readFile, lookupCustomers, useRows, FILE_TYPES,
+    // for the website's screens (web_route.js): the same model and pieces
+    view: { counts, listed, attnCard, custOf, itemName, statusOf, routeOfItem, STATUS, infoLines, geoLine, fileRow, calendar, chosenHtml, startHtml, allocation, reviewNotes, draftStops, stepBar, longDate, shortDate, plural, MAX_DAYS, PAGE, STEPS },
+    // for tests
+    groupRows,
+  };
 })();
