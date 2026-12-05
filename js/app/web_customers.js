@@ -42,13 +42,34 @@
         <span class="w-actions-row"><button class="btn btn-outline" data-action="webCustPage" data-step="-1" ${w.page ? "" : "disabled"}>Previous</button><button class="btn btn-outline" data-action="webCustPage" data-step="1" ${w.page < pages - 1 ? "" : "disabled"}>Next</button></span></div>`;
   }
 
+  // Week number: the week cycles of the customer's records in the last 8 weeks; Gas Number: the Fill Log's
+  // Gas Part Number, "—" when none is set (owner, 2026-12-04). Read again each time another customer is picked.
+  let info = { acc: null };
+  async function loadInfo(acc) {
+    const me = (info = { acc, week: "…", gas: "…" }), sb = window.supabaseClient;
+    const since = App.addDays(App.route.mondayOf(App.localDate()), -49);
+    try {
+      const [r, p] = await Promise.all([
+        App.data.call(sb.from("tdg_records").select("week_cycle").eq("account_number", acc).gte("work_date", since)),
+        App.data.call(sb.from("account_fill_log_profile").select("gas_part_number").eq("account_number", acc).maybeSingle()),
+      ]);
+      me.week = [...new Set(r.data.map((x) => x.week_cycle).filter(Boolean))].sort((a, b) => a - b).join(", ") || "—";
+      me.gas = p.data?.gas_part_number?.trim() || "—";
+    } catch {
+      me.week = me.gas = "Not loaded";
+    }
+    if (info !== me) return;
+    for (const [id, v] of [["wCustWeek", me.week], ["wCustGas", me.gas]]) { const el = document.getElementById(id); if (el) el.textContent = v; }
+  }
+
   function detailHtml() {
     const x = K().findCust(ws().pick);
     if (!x) return W.panel("wCdH", "Customer", "", `<div class="w-empty">Pick a customer to see them.</div>`, { span: 4 });
     const edit = App.canEditCustomer();
+    if (info.acc !== x.accountNumber) loadInfo(x.accountNumber);
     return W.panel("wCdH", esc(x.accountName), "", `
       <p class="w-sub num" style="margin:-8px 0 12px">${esc(x.accountNumber)} · ${esc(K().where(x) || "No address")}</p>
-      <dl class="w-kv w-kv3"><div><dt>Province</dt><dd>${esc(x.province || "—")}</dd></div><div><dt>Route</dt><dd>${esc(x.route || "—")}</dd></div><div><dt>Map</dt><dd>${x.lat != null ? "Placed" : "—"}</dd></div></dl>
+      <dl class="w-kv w-kv3"><div><dt>Week number</dt><dd class="num" id="wCustWeek">${esc(info.week)}</dd></div><div><dt>Route</dt><dd>${esc(x.route || "—")}</dd></div><div><dt>Gas Number</dt><dd id="wCustGas">${esc(info.gas)}</dd></div></dl>
       ${x.lat != null ? `<div class="w-pointmap" id="wCustMap" role="img" aria-label="Where ${esc(x.accountName)} is on the map"></div>`
         : `<div class="w-notice">No map position yet. Routes look it up from the address; ${edit ? "set it in Edit, or a driver can set it on the map." : "a driver can set it on the map."}</div>`}
       <div class="w-foot w-actions-row"><button class="btn btn-outline" data-action="webFillLog" data-id="${esc(x.id)}">${icon("file", 16)} Fill Log</button>
