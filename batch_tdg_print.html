@@ -439,7 +439,7 @@
 
       function integerPart(value) {
         const number = Number(value);
-        return Number.isFinite(number) ? Math.trunc(number) : 0;
+        return Number.isFinite(number) ? Math.round(number) : 0; // owner 2026-12-04: rounded whole kg
       }
 
       function escapeHtml(value) {
@@ -602,7 +602,7 @@
             : adjustment
               ? safe(
                   record?.notes ||
-                    `TDG Adjustment: -${adjustmentLbs} lbs (${adjustmentReason})`,
+                    `TDG Adjustment: -${Math.round(adjustmentLbs)} lbs (${adjustmentReason})`,
                 )
             : safe(record?.notes),
           reload,
