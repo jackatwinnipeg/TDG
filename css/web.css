@@ -248,6 +248,11 @@ html.web .w-danger { color: var(--w-neg); }
 html.web .w-kv3 { grid-template-columns: repeat(3, 1fr); }
 html.web .w-time { width: 44px; flex: none; color: var(--muted); }
 html.web .w-actions-row { display: flex; flex-wrap: wrap; gap: 8px; }
+/* History's picked day: the customer's name in dark blue, its Gas Part Number beside it, more room per stop (owner, 2026-12-04) */
+html.web [aria-labelledby="wDayH"] .w-line { min-height: 64px; padding: 12px 0; }
+html.web [aria-labelledby="wDayH"] .w-what small { margin-top: 4px; }
+html.web .w-name { font-size: 15px; font-weight: 600; color: var(--w-dark); }
+html.web .w-pill.gp { height: 20px; margin-left: 8px; padding: 0 7px; border: 1px solid var(--w-control); background: #ffffff; color: var(--muted); vertical-align: 1px; }
 
 /* ---------- sign in: the owner's picture (assets/login-bg.webp, 1734 x 907, its drawn card erased at
  * 1043..1687 x 77..863) covers the screen anchored left; the form's card sits on that spot, 1px bigger, so it

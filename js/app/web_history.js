@@ -14,6 +14,7 @@
   function history() {
     const h = H().hist();
     if (!h.data && !h.loading && !h.error) setTimeout(H().reload);
+    if (h.data && gps.for !== h.data) loadParts(h.data).catch(() => {});
     const days = H().filteredDays();
     const sel = days.find((d) => d.date === h.wPick) || days[0];
     const nDel = days.reduce((a, d) => a + d.deliveries.length, 0), lbs = days.reduce((a, d) => a + d.lbs, 0);
@@ -48,6 +49,18 @@
       </div>`;
   }
 
+  // Gas Part Numbers (account_fill_log_profile), fetched again with each History load. A customer
+  // without a row gets CD BEVBULK, as the Fill Log prints; nothing shows until they are in.
+  const gps = { map: null, for: null };
+  async function loadParts(data) {
+    gps.for = data;
+    const r = await window.TDG_CORE.paged(window.supabaseClient.from("account_fill_log_profile").select("account_number, gas_part_number").order("account_number"));
+    if (r.error || gps.for !== data) return;
+    gps.map = Object.fromEntries((r.data || []).map((p) => [p.account_number, p.gas_part_number]));
+    App.render();
+  }
+  const part = (acc) => (gps.map && acc ? gps.map[acc] ?? "CD BEVBULK" : "");
+
   function dayPanel(d) {
     const recs = d.records.slice().sort((a, b) => String(a.arrivalTime).localeCompare(String(b.arrivalTime)));
     const V = window.TDG_VOLUME;
@@ -56,7 +69,8 @@
       <dl class="w-kv w-kv3">${kpi("Deliveries", d.deliveries.length)}${kpi("Delivered", fmtN(d.lbs), "lbs")}${kpi("Week cycle", d.cycle || "—")}</dl>
       ${recs.map((r) => {
         const reload = V.getReloadAmountKg(r), adj = V.getAdjustmentAmountLbs(r);
-        return `<div class="w-line"><span class="num w-time">${esc(r.arrivalTime)}</span><span class="w-what">${W.tags(r)}${reload ? `Reload${r.accountName ? ` at ${esc(r.accountName)}` : ""}` : adj ? "TDG adjustment" : esc(r.accountName)}<small>${esc([r.accountNumber, r.accountAddress, r.accountCity].filter(Boolean).join(" · "))}</small></span><span class="num">${reload ? `+${fmtN(reload)} kg` : adj ? `${fmtN(adj)} lbs` : `${fmtN(r.deliveredVolume)} lbs`}</span></div>`;
+        const gp = reload || adj ? "" : part(r.accountNumber);
+        return `<div class="w-line"><span class="num w-time">${esc(r.arrivalTime)}</span><span class="w-what">${W.tags(r)}${reload ? `Reload${r.accountName ? ` at ${esc(r.accountName)}` : ""}` : adj ? "TDG adjustment" : `<span class="w-name">${esc(r.accountName)}</span>${gp ? W.pill(gp, "gp") : ""}`}<small>${esc([r.accountNumber, r.accountAddress, r.accountCity].filter(Boolean).join(" · "))}</small></span><span class="num">${reload ? `+${fmtN(reload)} kg` : adj ? `${fmtN(adj)} lbs` : `${fmtN(r.deliveredVolume)} lbs`}</span></div>`;
       }).join("")}
       <div class="w-foot w-actions-row"><button class="btn btn-outline" data-action="openDay" data-date="${d.date}" data-from="history">${icon("file", 16)} TDG report</button>
         <button class="btn btn-outline" data-action="fillLogSearch">${icon("file", 16)} Fill Log</button>
