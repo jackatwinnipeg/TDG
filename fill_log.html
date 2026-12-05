@@ -219,7 +219,7 @@
             </td>
             <td class="cell-right">
               <div class="cell-label">Gas Part Number:</div>
-              <input class="cell-input" id="gasPartNumber" value="CD BEVBULK" />
+              <input class="cell-input" id="gasPartNumber" value="CD BEVB" />
             </td>
           </tr>
         </table>
@@ -531,10 +531,10 @@
 
         $("tankSize").value = safe(r.tankSize);
         $("fillBoxLocation").value = safe(r.fillBoxLocation);
-        $("gasPartNumber").value = safe(r.gasPartNumber || "CD BEVBULK");
+        $("gasPartNumber").value = safe(r.gasPartNumber || "CD BEVB");
 
         try{const result=await supabaseClient.from('account_fill_log_profile').select('*').eq('account_number',r.accountNumber).maybeSingle();if(result.error)throw result.error;sharedProfile=result.data;
-          if(sharedProfile){$('tankSize').value=sharedProfile.tank_size||'';$('fillBoxLocation').value=sharedProfile.fill_box_location||'';$('gasPartNumber').value=sharedProfile.gas_part_number??'CD BEVBULK';}
+          if(sharedProfile){$('tankSize').value=sharedProfile.tank_size||'';$('fillBoxLocation').value=sharedProfile.fill_box_location||'';$('gasPartNumber').value=sharedProfile.gas_part_number??'CD BEVB';}
           $('saveBtn').disabled=sess.role!=='admin';$('saveBtn').textContent=sess.role==='admin'?'Save customer details':'Customer details: admin only';await fillTable(r);
         }catch(error){$('saveBtn').disabled=true;alert('Fill Log load failed: '+error.message);}
       }
