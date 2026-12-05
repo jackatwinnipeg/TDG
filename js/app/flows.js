@@ -496,44 +496,41 @@
     await upload("Reload saved", `+${fmtN(kg)} kg to ${S().day.vehicle} at ${event.accountName}. New balance ${fmtN(bal.remainingKg)} kg.`, "Reload not uploaded", resumeAdd);
   }
 
-  const fmtLbs = (v) => Number(v).toFixed(2).replace(/\.00$/, "").replace(/(\.\d)0$/, "$1");
-
   function openAdjust() {
     if (!needBalance()) return;
     const bal = App.day.balance();
-    const lbs = Math.max(0, Math.trunc(bal.remainingLbs));
+    const lbs = Math.round(bal.remainingLbs);
     if (!(lbs > 0)) return App.showResult(false, "No TDG to adjust", "The current TDG balance is already 0.");
     App.openSheet({
       title: "TDG Adjustment",
       body: `
         <span class="label">Current balance · ${esc(S().day.vehicle)}</span>
-        <div class="kmbox num" style="margin-bottom:14px"><b>${fmtN(bal.remainingLbs)} lbs</b> <span class="muted">(${fmtN(bal.remainingExactKg)} kg)</span></div>
+        <div class="kmbox num" style="margin-bottom:14px"><b>${fmtN(lbs)} lbs</b> <span class="muted">(${fmtN(bal.remainingKg)} kg)</span></div>
         <div class="field"><label class="label" for="adjLbs">Amount to reduce (lbs) *</label>
-          <input class="input num" id="adjLbs" type="text" inputmode="decimal" data-num="dec" autocomplete="off" placeholder="e.g. 50"></div>
+          <input class="input num" id="adjLbs" type="text" inputmode="numeric" data-num="int" autocomplete="off" placeholder="e.g. 50"></div>
         <div class="field"><label class="label" for="adjReason">Reason</label>
           <select class="select" id="adjReason">${ADJUSTMENT_REASONS.map((r) => `<option>${r}</option>`).join("")}</select></div>`,
       footer: `<button class="btn btn-outline" data-action="sheetCancel">Cancel</button><button class="btn btn-primary" data-action="confirmAdjust">Confirm Adjustment</button>`,
     });
   }
 
-  // Same limits as the current site's saveTdgAdjustmentEvent.
+  // Whole lbs only (owner 2026-12-04: no decimals in the TDG balance). Taking the whole rounded
+  // balance can be a fraction of a kg more than it; the balance then stops at 0 (TDG_VOLUME.stepKg).
   async function confirmAdjust() {
-    const requested = numVal("#adjLbs");
+    const amount = Math.round(numVal("#adjLbs"));
     const reason = $("#adjReason").value;
-    const current = Math.max(0, Number(App.day.balance().remainingLbs) || 0);
-    const tolerance = 0.02;
-    if (!(requested > 0)) return App.sheetErr("Enter the amount to reduce.");
+    const current = Math.round(App.day.balance().remainingLbs);
+    if (!(amount > 0)) return App.sheetErr("Enter the amount to reduce in whole lbs.");
     if (!ADJUSTMENT_REASONS.includes(reason)) return App.sheetErr("Choose a reason.");
-    if (requested > current + tolerance) return App.sheetErr(`Amount cannot be more than the balance (${fmtLbs(current)} lbs).`);
-    const amount = Math.abs(requested - current) <= tolerance ? current : requested;
+    if (amount > current) return App.sheetErr(`Amount cannot be more than the balance (${fmtN(current)} lbs).`);
     const event = App.day.buildEvent({
       eventType: "tdg_adjustment", adjustmentAmountLbs: amount, adjustmentReason: reason,
       accountNumber: "TDG-ADJ", accountName: "TDG Adjustment", accountAddress: "", accountCity: "", accountRoute: "",
-      notes: `TDG Adjustment: -${fmtLbs(amount)} lbs (${reason})`,
+      notes: `TDG Adjustment: -${amount} lbs (${reason})`,
     });
     try { App.day.addRecord(event); } catch (error) { App.closeSheet(false); return saveFailed(error); }
     App.closeSheet(false);
-    await upload("Adjustment saved", `−${fmtLbs(amount)} lbs on ${S().day.vehicle} (${reason}).`, "Adjustment not uploaded");
+    await upload("Adjustment saved", `−${fmtN(amount)} lbs on ${S().day.vehicle} (${reason}).`, "Adjustment not uploaded");
   }
 
   /* ---------------- Add / Edit / Delete Delivery ---------------- */

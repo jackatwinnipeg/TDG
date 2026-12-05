@@ -238,7 +238,8 @@
     return {
       base, baseKg: base, totalReloadKg, totalAdjustmentLbs, totalAdjustmentKg,
       totalDelivered: totalDeliveredLbs, totalDeliveredLbs, totalDeliveredKg,
-      remaining: integerPart(remainingExactKg), remainingKg: integerPart(remainingExactKg), remainingExactKg,
+      // Owner 2026-12-04: the TDG balance is always a whole number, rounded (it was cut off).
+      remaining: Math.round(remainingExactKg), remainingKg: Math.round(remainingExactKg), remainingExactKg,
       remainingLbs: remainingExactKg / App.KG_PER_LB, calculatedRemainingExactKg: calculated,
     };
   }
