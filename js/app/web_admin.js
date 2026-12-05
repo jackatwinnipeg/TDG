@@ -304,7 +304,7 @@
       <p class="w-sub num" style="margin:-8px 0 14px">${esc(c.accountNumber)} · ${esc([c.accountAddress, c.city].filter(Boolean).join(", "))}</p>
       <div class="w-form">
         <div class="w-field"><label for="wfTank">Tank Size SF/BD</label><input class="input" id="wfTank" value="${esc(p?.tank_size || "")}"></div>
-        <div class="w-field"><label for="wfPart">Gas Part Number</label><input class="input" id="wfPart" value="${esc(p ? p.gas_part_number ?? "" : "CD BEVBULK")}"></div>
+        <div class="w-field"><label for="wfPart">Gas Part Number</label><input class="input" id="wfPart" value="${esc(p ? p.gas_part_number ?? "" : "CD BEVB")}"></div>
         <div class="w-field"><label for="wfSpot">Fill box location</label><textarea class="textarea" id="wfSpot" rows="3">${esc(p?.fill_box_location || "")}</textarea></div>
         <div class="w-actions-row"><button class="btn btn-outline" data-action="wFillSave">Save</button>${f.saved && f.savedAcc === c.accountNumber ? `<span class="w-note w-ok">${esc(f.saved)}</span>` : ""}</div>
       </div>
