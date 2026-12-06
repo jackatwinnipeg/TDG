@@ -462,6 +462,7 @@
   /* ---------------- Today's Route card (decision 11) ---------------- */
   const srcChips = (s) => [
     s.src === "emergency" ? `<span class="chip callin">${icon("callin", 12)} Call-in</span>` : "",
+    s.src === "added" ? `<span class="chip brand">Added</span>` : "",
     s.carried ? `<span class="chip warn">Carried over</span>` : "",
     s.next && s.status === "pending" ? `<span class="chip brand">Deliver next</span>` : "",
     s.waitReplan ? `<span class="chip warn">Re-plan when online</span>` : "",
@@ -561,16 +562,50 @@
     const btn = (w, dir) => `<button class="btn btn-sm btn-outline" data-action="routeWeek" data-week="${w || ""}" ${w ? "" : "disabled"} aria-label="${dir === "prev" ? "Earlier week" : "Later week"}${w ? `: ${esc(weekName(w))}` : ""}">${icon(dir === "prev" ? "back" : "chev", 16)}</button>`;
     return v.prev || v.next ? `<div class="${cls}" role="group" aria-label="Week">${btn(v.prev, "prev")}<b>${esc(weekName(v.week))}</b><span class="small muted num">${v.week} – ${addDays(v.week, 6)}</span>${btn(v.next, "next")}</div>` : "";
   }
-  // Undelivered stops of days gone by: never deleted, the driver gives each a new day (R06).
+  // Undelivered stops of days gone by: the app never deletes them (R06); the driver ticks them and gives
+  // them a new day, or deletes the ones not needed (decision 74). The ticks are kept in R().ndTick.
+  const ndTicked = () => unscheduled().filter((x) => (R().ndTick || []).includes(x.s.id));
+  const ndBtns = (t) => `<button class="btn btn-sm btn-outline" data-action="moveDay" data-ticked="1" ${t ? "" : "disabled"}>${icon("calendar", 16)} Choose day${t ? ` for ${t}` : ""}</button>
+    <button class="btn btn-sm btn-danger-outline" data-action="ndDelete" ${t ? "" : "disabled"}>${icon("trash", 16)} Delete${t ? ` ${t}` : ""}</button>`;
   function unscheduledCard() {
-    const list = unscheduled();
+    const list = unscheduled(), t = ndTicked().length;
     if (!list.length) return "";
+    const all = `<label class="toggle-row grow" style="padding:0"><input type="checkbox" id="ndAll" ${t === list.length ? "checked" : ""}> All ${list.length}</label>`;
     return `<section class="card" aria-label="Not delivered">
       <div class="card-h"><h2>Not delivered · choose a day</h2><span class="chip warn">${list.length}</span></div>
-      <p class="muted small" style="margin:0 0 8px">Their day has passed. They stay on your route until you give them a new day.</p>
-      ${list.map(({ s, owner }) => `<div class="mini-row" style="align-items:center"><span class="grow" style="min-width:0"><b class="ellipsis" style="display:block">${esc(s.name)}</b><span class="small muted">${esc(s.addr)} · was ${esc(dayLabel(s.date))}</span></span>
+      <p class="muted small" style="margin:0 0 8px">Their day has passed. Tick the ones to keep and choose a day, or tick the ones not needed any more and delete them.</p>
+      ${App.web ? `<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line-strong)">${all}<span class="nd-btns" style="display:flex;gap:8px">${ndBtns(t)}</span></div>`
+        : `<div style="padding:4px 0 10px;border-bottom:1px solid var(--line-strong)">${all}<div class="grid2 nd-btns" style="margin-top:8px">${ndBtns(t)}</div></div>`}
+      ${list.map(({ s, owner }) => `<div class="mini-row" style="align-items:center"><label class="grow" style="display:flex;align-items:center;gap:10px;min-width:0"><input type="checkbox" name="ndTick" value="${esc(s.id)}" style="flex:none;width:22px;height:22px;accent-color:var(--brand)" ${(R().ndTick || []).includes(s.id) ? "checked" : ""}>
+        <span style="min-width:0"><b class="ellipsis" style="display:block">${esc(s.name)}</b><span class="small muted">${esc(s.addr)} · was ${esc(dayLabel(s.date))}</span></span></label>
         <button class="btn btn-sm btn-outline" data-action="moveDay" data-id="${esc(s.id)}" data-owner="${esc(owner)}">${icon("calendar", 16)} Choose day</button></div>`).join("")}
     </section>`;
+  }
+  document.addEventListener("change", (e) => {
+    const t = e.target, card = t.closest?.('section[aria-label="Not delivered"]');
+    if (!card || (t.name !== "ndTick" && t.id !== "ndAll")) return;
+    const boxes = [...card.querySelectorAll('input[name="ndTick"]')];
+    if (t.id === "ndAll") boxes.forEach((x) => { x.checked = t.checked; });
+    R().ndTick = boxes.filter((x) => x.checked).map((x) => x.value);
+    card.querySelector("#ndAll").checked = R().ndTick.length === boxes.length;
+    card.querySelector(".nd-btns").innerHTML = ndBtns(R().ndTick.length);
+  });
+  function ndDelete() {
+    const gone = ndTicked();
+    if (!gone.length) return;
+    const n = gone.length, names = gone.slice(0, 3).map((x) => x.s.name), more = n - names.length;
+    const who = more ? `${names.join(", ")} and ${more} more` : names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
+    App.showConfirm({
+      title: n > 1 ? `Delete ${n} stops?` : "Delete this stop?", okText: "Delete", danger: true,
+      msg: `${who} ${n > 1 ? "are" : "is"} taken off your route. Deliveries and Customers are not changed.`,
+      onOk: async () => {
+        const plans = [...new Set(gone.map((x) => planFor(x.owner)))];
+        gone.forEach(({ s }) => { s.status = "removed"; });
+        for (const p of plans) { for (const x of new Set(gone.map((g) => g.s.date))) renumber(p, x); p.dates = p.dates.filter((x) => dayStops(p, x).length); }
+        R().ndTick = [];
+        await commit(plans, { title: n > 1 ? "Stops deleted" : "Stop deleted", detail: `${who} ${n > 1 ? "were" : "was"} taken off your route.` });
+      },
+    });
   }
 
   function renderMine() {
@@ -591,6 +626,7 @@
     return `${top}${weekNav(v)}${dayChips(plan, d, owner)}${routeSum(plan, d)}
       ${r.mode === "map" ? routeMap(plan, [d], owner) : stopList(plan, d, owner)}
       <div class="grid2" style="margin-top:14px">
+        ${v.week === addDays(mondayOf(day), 7) ? addStopBtn("btn btn-primary", 18, "grid-column:1/-1") : ""}
         <button class="btn btn-outline" data-action="emergency">${icon("callin", 18)} Call-In Delivery</button>
         <button class="btn btn-outline" data-action="startUpload">${icon("upload", 18)} Upload List</button>
         <button class="btn btn-outline" data-action="replan" data-owner="${esc(owner)}">${icon("update", 18)} Re-plan</button>
@@ -665,29 +701,31 @@
   // day from today on, also in another week (that week's plan, the same stop); a list being reviewed only
   // to its chosen days; someone else's within the week.
   function openMoveDay(d) {
-    const owner = d.owner, plan = planFor(owner), s = findStop(owner, d.id);
+    const ticked = d.ticked ? ndTicked() : null; // the ticked Not delivered stops, all to one day (decision 74)
+    const owner = ticked ? ticked[0]?.owner : d.owner, plan = planFor(owner), s = ticked ? ticked[0]?.s : findStop(owner, d.id);
     if (!s) return;
+    const moving = ticked ? ticked.map((x) => x.s) : [s], away = (x) => !moving.some((y) => y.date === x);
     const from = owner === "draft" || owner === "next" ? plan.dates[0] : today();
-    let opts = plan.dates.filter((x) => x >= from && x !== s.date);
+    let opts = plan.dates.filter((x) => x >= from && away(x));
     const own = isOwn(owner);
-    if (own) opts = [...new Set([...opts, ...allPlans().flatMap((p) => p.dates.filter((x) => x >= today() && x !== s.date && dayStops(p, x).length))])].sort();
+    if (own) opts = [...new Set([...opts, ...allPlans().flatMap((p) => p.dates.filter((x) => x >= today() && away(x) && dayStops(p, x).length))])].sort();
     if (owner !== "draft") {
       const last = plan.dates[plan.dates.length - 1] || from;
       const extra = nextWorkday(last >= from ? last : from);
-      if (extra && extra >= today() && !opts.includes(extra) && extra !== s.date) opts.push(extra);
+      if (extra && extra >= today() && !opts.includes(extra) && away(extra)) opts.push(extra);
     }
     const count = (x) => (own ? stopsOn(x) : plan.dates.includes(x) ? dayStops(plan, x).length : 0);
     App.openSheet({
-      title: `Move ${esc(s.name)}`,
-      body: `<p class="muted" style="margin:0 0 12px">${esc(s.addr)} · now on ${s.date === today() ? "today" : dayLabel(s.date)}</p>
+      title: ticked ? `Move ${moving.length} stop${moving.length > 1 ? "s" : ""}` : `Move ${esc(s.name)}`,
+      body: `<p class="muted" style="margin:0 0 12px">${ticked ? esc(moving.map((y) => y.name).join(", ")) : `${esc(s.addr)} · now on ${s.date === today() ? "today" : dayLabel(s.date)}`}</p>
         ${opts.length ? `<div class="radio-list">${opts.map((x) => `<button data-action="doMoveDay" data-date="${x}">
           <span class="day-dot" style="--dc:${plan.dates.includes(x) ? dayColor(plan, x) : "var(--line-strong)"}"></span>
           <span class="grow"><b>${x === today() ? "Today" : weekday(x)}</b> <span class="num">${x}</span><div class="small muted">${count(x) ? `${count(x)} stops` : "New day"}</div></span>${icon("chev", 18)}</button>`).join("")}</div>`
           : `<p class="muted">${owner === "draft" ? "No other chosen day." : "No other day left this week."}</p>`}
         ${own ? `<div class="field" style="margin:14px 0 0"><label class="label" for="mdDate">Another day</label>
           <div class="row"><input class="input grow" type="date" id="mdDate" min="${localDate()}"><button class="btn btn-sm btn-outline" data-action="doMoveDay" data-date="">Move</button></div></div>` : ""}
-        <p class="hint">The stop goes where it adds the least driving on that day.</p>`,
-      data: { id: s.id, owner },
+        <p class="hint">${moving.length > 1 ? "Each stop goes" : "The stop goes"} where it adds the least driving on that day.</p>`,
+      data: ticked ? { ids: moving.map((y) => y.id) } : { id: s.id, owner },
     });
   }
   function insertCheapest(plan, s, pos) {
@@ -708,6 +746,7 @@
     const { id, owner } = S().sheet.data;
     const to = d.date || document.getElementById("mdDate")?.value || "";
     if (!d.date && !(/^\d{4}-\d{2}-\d{2}$/.test(to) && to >= localDate())) return App.sheetErr("Choose a day from today on.");
+    if (S().sheet.data.ids) return moveTicked(S().sheet.data.ids, to);
     const plan = planFor(owner), s = findStop(owner, id), from = s.date;
     if (owner === "draft" && !plan.dates.includes(to)) return App.sheetErr("Choose one of the delivery dates of this list.");
     App.closeSheet(false);
@@ -723,6 +762,29 @@
     if (owner === "draft") { App.render(); return App.snackbar(`Moved to ${dayLabel(to)}.`); }
     if (other) { R().day = to; return commit([plan, target], { title: "Stop moved", detail: `${s.name} moved to ${dayLabel(to)}.` }); }
     await save(owner, plan, "Stop moved", `${s.name} moved to ${dayLabel(to)}.`, `${s.name} moved to ${dayLabel(to)}`);
+  }
+  // The ticked Not delivered stops to one day, each where it adds the least driving; one save over every week touched.
+  async function moveTicked(ids, to) {
+    App.closeSheet(false);
+    const list = unscheduled().filter((x) => ids.includes(x.s.id));
+    if (!list.length) return;
+    const week = mondayOf(to), first = planFor(list[0].owner);
+    const target = R().weeks[week] || newPlan(first.ownerId, week, first.start, first.end), plans = new Set([target]);
+    R().weeks[week] = target;
+    ensureDate(target, to);
+    await ensureCosts([target.start, target.end, ...dayStops(target, to), ...list.map((x) => x.s)]);
+    for (const { s, owner } of list) {
+      const plan = planFor(owner), from = s.date;
+      if (plan !== target) { plan.stops = plan.stops.filter((x) => x !== s); target.stops.push(s); }
+      plans.add(plan);
+      s.date = to; s.next = false;
+      insertCheapest(target, s);
+      renumber(plan, from);
+    }
+    R().ndTick = [];
+    R().day = to;
+    const n = list.length;
+    await commit([...plans], { title: n > 1 ? "Stops moved" : "Stop moved", detail: `${n > 1 ? `${n} stops` : list[0].s.name} moved to ${dayLabel(to)}.` });
   }
 
   /* ---------------- Change day (ROUTE_SWAP_PROPOSAL.md) ---------------- */
@@ -1077,6 +1139,82 @@
   document.addEventListener("contextmenu", (e) => { if (drag) e.preventDefault(); });
   document.addEventListener("click", (e) => { if (swallow) { swallow = false; e.stopPropagation(); e.preventDefault(); } }, true);
 
+  /* ---------------- Add stop to next week (decisions 75-81) ---------------- */
+  // A customer from Customers on a day of next week (Mon-Fri), where it adds the least driving; the other
+  // stops keep their order. Only while next week has a route; a customer still to be delivered on it is not added again.
+  const plannedOn = (plan, c) => plan.stops.find((s) => s.status === "pending" && s.acc && P().normAcc(s.acc) === P().normAcc(c.accountNumber)) || null;
+  const addStopBtn = (cls = "btn btn-primary", size = 16, style = "") => `<button class="${cls}" data-action="openAddStop" ${style ? `style="${style}"` : ""}>${icon("plus", size)} Add stop</button>`;
+  function openAddStop() {
+    const plan = R().next;
+    if (!plan || !activeStops(plan).length) return;
+    const days = [0, 1, 2, 3, 4].map((i) => addDays(plan.weekStart, i)), seen = App.web ? R().nextDay : R().day;
+    App.customers.mark("asResults", (c) => { const s = plannedOn(R().next, c); return s ? `Already on ${dayLabel(s.date)}` : ""; });
+    App.openSheet({
+      title: "Add stop · Next week",
+      tall: true,
+      body: `<div class="note-box">Find the customer and choose the day. The stop goes where it adds the least driving. The other stops keep their order.</div>
+        <label class="label" for="asSearch">Find customer</label>
+        <div class="search-wrap">${icon("search", 18)}<input class="input" id="asSearch" placeholder="Account no., name, address, city or route" autocomplete="off"></div>
+        <div class="cust-results" id="asResults"></div><div id="asPicked"></div>
+        <div class="divider"></div>
+        <span class="label" id="asDayL">Day</span>
+        <div class="radio-list" role="radiogroup" aria-labelledby="asDayL" id="asDays"></div>`,
+      footer: `<button class="btn btn-outline" data-action="sheetCancel">Cancel</button><button class="btn btn-primary" id="asGo" data-action="addStopGo" disabled>Add stop</button>`,
+      data: { cust: null, days, date: days.includes(seen) ? seen : days.find((x) => plan.dates.includes(x)) || days[0] },
+    });
+    addStopDays();
+  }
+  function addStopDays() {
+    const plan = R().next, d = S().sheet?.data, box = $("#asDays"), go = $("#asGo");
+    if (!plan || !d?.days || !box) return;
+    box.innerHTML = d.days.map((x) => {
+      const n = dayStops(plan, x).length, on = x === d.date;
+      return `<button role="radio" aria-checked="${on}" class="${on ? "on" : ""}" data-action="addStopDay" data-date="${x}">
+        <span class="day-dot" style="--dc:${plan.dates.includes(x) ? dayColor(plan, x) : "var(--line-strong)"}"></span>
+        <span class="grow"><b>${weekday(x)}</b> <span class="num">${x}</span><div class="small muted">${n ? `${n} stop${n === 1 ? "" : "s"} · ${fmtKm(legs(plan, x).m)} km` : "No stops yet"}</div></span>${on ? `<span class="chip brand">${icon("check", 12)}</span>` : ""}</button>`;
+    }).join("");
+    go.disabled = !d.cust;
+    go.textContent = d.cust ? `Add to ${dayLabel(d.date)}` : "Add stop";
+  }
+  App.onInput.asSearch = (t) => {
+    const d = S().sheet?.data;
+    if (!d?.days) return;
+    d.cust = null;
+    $("#asPicked").innerHTML = "";
+    $("#asResults").innerHTML = App.customers.resultsHtml(t.value, "asResults", "pickAddStop");
+    addStopDays();
+  };
+  function pickAddStop(i) {
+    const c = App.customers.hit("asResults", i), d = S().sheet?.data;
+    if (!c || !d?.days || plannedOn(R().next, c)) return;
+    d.cust = c;
+    $("#asSearch").value = c.accountName;
+    $("#asResults").innerHTML = "";
+    $("#asPicked").innerHTML = `<p class="hint" style="margin:8px 0 12px">${icon("check", 14)} Selected: <b>${esc(c.accountName)}</b>, ${esc([c.accountAddress, c.city].filter(Boolean).join(", "))}</p>`;
+    addStopDays();
+  }
+  async function addStopGo() {
+    const d = S().sheet?.data, plan = R().next;
+    if (!d?.days || !plan) return;
+    if (!d.cust) return App.sheetErr("Find the customer first.");
+    const had = plannedOn(plan, d.cust);
+    if (had) return App.sheetErr(`${d.cust.accountName} is already on ${dayLabel(had.date)}.`);
+    App.sheetBusy(true);
+    let c = d.cust;
+    // The customer's position, looked up now if it has none (the saved one when the map service does not answer).
+    if (navigator.onLine !== false) { try { await locateCustomers([c]); } catch {} c = App.data.cachedCustomers().find((x) => x.id === c.id) || c; }
+    App.sheetBusy(false);
+    App.closeSheet(false);
+    const s = mkStop(c, { src: "added", date: d.date, seq: 999 });
+    ensureDate(plan, d.date);
+    plan.stops.push(s);
+    await ensureCosts([plan.start, plan.end, ...dayStops(plan, d.date)].filter((p) => p?.lat != null)); // estimates without a connection
+    insertCheapest(plan, s); // no position: last of the day
+    if (App.web) R().nextDay = d.date; else R().day = d.date;
+    const n = dayStops(plan, d.date).indexOf(s) + 1;
+    await commit([plan], { title: "Stop added", detail: `${s.name} is stop ${n} of ${weekday(d.date)}'s route. ${s.lat == null ? "It has no position on the map, so it is the last stop." : "The other stops keep their order."}` });
+  }
+
   /* ---------------- Call-In Delivery, formerly Emergency Call (3.5, decisions 7, 17, 18, 26, 61, 64) ---------------- */
   function openEmergency(owner = "me") {
     const own = owner === "me";
@@ -1372,6 +1510,7 @@
     changeDay: openChangeDay,
     doChangeDay,
     removeStop,
+    ndDelete,
     openDelete,
     deleteStops,
     replan,
@@ -1380,6 +1519,10 @@
     moveDown: (d) => moveOrder(d, 1),
     emergency: (d) => openEmergency(d.owner || "me"),
     pickEmCust: (d) => pickEmCust(Number(d.i)),
+    openAddStop,
+    pickAddStop: (d) => pickAddStop(Number(d.i)),
+    addStopDay: (d) => { const x = S().sheet?.data; if (x?.days) { x.date = d.date; addStopDays(); } },
+    addStopGo,
     emSubmit,
     dismissNotice: () => { const n = R().plan?.notice; if (n?.at) device.set(`routeNotice:${S().session.userId}`, n.at); App.render(); },
     fixPos: (d) => { App.closeSheet(false); openFixPos(d); },
@@ -1393,7 +1536,7 @@
     assign, renumber, ensureDate, dayColor, curPos, costTable, ensureCosts, locateCustomers, geocodeText, findCustomer, routeFn,
     load, refresh, persist, commit, uploaded, afterDelivery, untick, isCallIn, todayCard, offDutyLine, offDuty, planDates,
     reorderToday, insertCheapest, placeStop, planning, ESTIMATED, serviceDown, deleteBtn, dragOn, dropAttrs, dragAttrs, routeMap, stopList, dayChips, routeSum, planningInfo, legs, fmtKm, fmtDur, srcChips, planFor, canEditOthers, reason, replanWaiting,
-    noticeHtml, canChangeDay, changeDayBtn, confirmReplan, confirmCoords, takeManualPos,
+    noticeHtml, canChangeDay, changeDayBtn, addStopBtn, confirmReplan, confirmCoords, takeManualPos,
     ownerOf, isOwn, allPlans, stopsOn, unscheduled, unscheduledCard, viewWeek, weekNav, weekName, nextPlannedDay, planNew, commitBatch,
   };
 })();

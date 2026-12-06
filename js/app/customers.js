@@ -15,7 +15,11 @@
 
   /* ---------------- search in a customer field ---------------- */
   const hits = {};
-  const option = (c, i, pick) => `<button class="cust-opt" data-action="${pick}" data-i="${i}"><b>${esc(c.accountName)}</b><span class="small muted">${esc(c.accountNumber)} · ${esc(where(c))}${c.province && c.province !== prov() ? ` ${esc(c.province)}` : ""}${c.route ? ` · ${esc(c.route)}` : ""}</span></button>`;
+  const marks = {}; // box → (customer → why it cannot be picked, or ""), for a box that asks (Add stop)
+  const option = (c, i, pick, box) => {
+    const why = marks[box]?.(c) || "";
+    return `<button class="cust-opt" data-action="${pick}" data-i="${i}" ${why ? "disabled" : ""}><b>${esc(c.accountName)}</b><span class="small muted">${esc(c.accountNumber)} · ${esc(where(c))}${c.province && c.province !== prov() ? ` ${esc(c.province)}` : ""}${c.route ? ` · ${esc(c.route)}` : ""}</span>${why ? `<span class="chip">${esc(why)}</span>` : ""}</button>`;
+  };
 
   // box: id of the results element; pick: the action that takes the chosen customer (data-i);
   // none: added when nothing is found anywhere; all: the results of "Search all provinces".
@@ -25,14 +29,14 @@
     hits[box] = list;
     if (all) {
       if (!list.length) return `<p class="muted small" style="margin:4px 2px">No customer found in any province.${none ? ` ${esc(none)}` : ""}</p>`;
-      return `<p class="muted small" style="margin:4px 2px">All provinces · up to 20 results</p>${list.map((c, i) => option(c, i, pick)).join("")}`;
+      return `<p class="muted small" style="margin:4px 2px">All provinces · up to 20 results</p>${list.map((c, i) => option(c, i, pick, box)).join("")}`;
     }
     if (!list.length) {
       return `<p class="muted small" style="margin:4px 2px">No customer found${prov() ? ` in ${esc(provName(prov()))}` : ""}.</p>
         <button class="btn btn-sm btn-outline" data-action="searchAll" data-box="${esc(box)}" data-pick="${esc(pick)}" data-none="${esc(none)}" data-q="${esc(q)}">${icon("search", 16)} Search all provinces</button>`;
     }
     const shown = list.slice(0, 5);
-    return shown.map((c, i) => option(c, i, pick)).join("")
+    return shown.map((c, i) => option(c, i, pick, box)).join("")
       + (list.length > shown.length ? `<p class="muted small" style="margin:2px">${list.length - shown.length} more. Type more to narrow the list.</p>` : "");
   }
 
@@ -459,7 +463,7 @@
     plantRemove: removePlant,
   });
 
-  App.customers = { resultsHtml, hit, csvRows, openNew: (prefill, saved) => openForm(null, prefill, saved) };
+  App.customers = { resultsHtml, hit, csvRows, mark: (box, fn) => { marks[box] = fn; }, openNew: (prefill, saved) => openForm(null, prefill, saved) };
   // for the website's own Customers page (js/app/web_customers.js)
   App.customers.kit = { cs, source, findCust, prov, provName, where, stamp, plantsHtml, positionsHtml, canImport };
 })();

@@ -66,7 +66,8 @@
     const right = `${back}
       ${RT().canChangeDay(np, d) ? RT().changeDayBtn(d, "next") : ""}
       ${RT().pendingOn(np, d).length > 1 ? `<button class="btn ${editing ? "btn-primary" : "btn-outline"}" data-action="editOrder" data-owner="next">${editing ? "Save order" : "Change order"}</button>` : ""}
-      ${RT().deleteBtn(np, d, "next", "btn btn-outline")}`;
+      ${RT().deleteBtn(np, d, "next", "btn btn-outline")}
+      ${RT().addStopBtn()}`;
     return `
       ${W.title("Next week", `${weekSub(np)} · It becomes your route on ${RT().dayLabel(np.dates[0])}`, right)}
       ${week(np, d, "next")}`;
