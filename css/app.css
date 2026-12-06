@@ -426,6 +426,8 @@ button { cursor: pointer; }
 .cust-results:empty { display: none; }
 .cust-opt { text-align: left; border: 1px solid var(--line); background: var(--surface-2); border-radius: 12px; padding: 10px 12px; }
 .cust-opt b { display: block; }
+.cust-opt[disabled] { opacity: .6; cursor: default; }
+.cust-opt .chip { display: block; width: fit-content; margin-top: 4px; }
 .arrive-row { display: flex; align-items: center; gap: 12px; margin: 4px 0 14px; }
 .check-list { list-style: none; margin: 0 0 6px; padding: 0; }
 .check-list li { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
