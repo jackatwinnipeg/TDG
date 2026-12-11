@@ -109,7 +109,7 @@
     if (!r) { openReloadLog(); return ""; }
     const back = `<button class="back" data-action="tab" data-screen="history">${icon("back", 20)} History</button>`;
     const head = `${back}<div class="page-h"><h1>Reload Log</h1><span class="sub">Receipt for the plant</span></div>
-      ${App.canRecord() && !App.web ? "" : App.viewing.driverSelect()}
+      ${App.viewing.picks() ? App.viewing.driverSelect() : ""}
       <div class="date-range" style="grid-template-columns:1fr 1fr">
         <div><span class="label">From</span>${H().dateField("rlFrom", r.from)}</div>
         <div><span class="label">To</span>${H().dateField("rlTo", r.to)}</div>
