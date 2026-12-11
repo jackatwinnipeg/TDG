@@ -22,7 +22,7 @@
     const who = App.viewing.mine() ? "" : App.viewing.viewedName();
     const sub = h.loading ? "Loading…" : `${who ? `${esc(who)} · ` : ""}${plural(days.length, "work day", "work days")} · ${plural(nDel, "delivery", "deliveries")} · ${fmtN(lbs)} lbs · ${h.from} to ${h.to}`;
     const right = `
-      <span class="w-picker">${App.viewing.driverSelect()}</span>
+      ${App.viewing.picks() ? `<span class="w-picker">${App.viewing.driverSelect()}</span>` : ""}
       <label class="w-date-in"><span class="w-vh">From</span><input class="input num" type="date" id="date-from" value="${h.from}" aria-label="From"></label>
       <label class="w-date-in"><span class="w-vh">To</span><input class="input num" type="date" id="date-to" value="${h.to}" aria-label="To"></label>
       <button class="btn btn-outline" data-action="filters">${icon("filter", 16)} Filters${nf ? ` (${nf})` : ""}</button>

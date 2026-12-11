@@ -19,13 +19,15 @@
     return s.people;
   }
 
-  // Whose days History shows: yourself, or the picked driver (Viewer and Manager always pick one).
-  const mine = () => App.canRecord() && !S().viewOther;
+  // Who may pick another driver: Viewer and Manager always; Supervisor and Admin on the website.
+  // A Driver sees only their own records (owner, 2026-12-10, ROLES_PROPOSAL.md decision 22).
+  const picks = () => !App.canRecord() || (App.web && ["supervisor", "admin"].includes(S().role));
+  // Whose days History shows: yourself, or the picked driver.
+  const mine = () => App.canRecord() && !(S().viewOther && picks());
   const ownerOf = () => (mine() ? S().session.userId : S().viewDriver);
   const viewedName = () => (mine() ? S().session.displayName : S().people?.find((p) => p.id === S().viewDriver)?.display_name || "");
 
-  // Driver, Supervisor and Admin may view everyone's records too (ROLES_PROPOSAL.md 3): they pick from
-  // themselves first, and another driver's days are read only (website History).
+  // Supervisor and Admin pick from themselves first; another driver's days are read only (website History).
   function driverSelect() {
     const s = S();
     if (!s.people) { people().then(App.render, (e) => { s.peopleError = e.message; App.render(); }); return `<div class="empty">${esc(s.peopleError || "Loading drivers…")}</div>`; }
@@ -114,5 +116,5 @@
       </section>`;
   }
 
-  App.viewing = { people, ownerOf, viewedName, mine, driverSelect, renderViewToday, loadDay: loadViewToday };
+  App.viewing = { picks, people, ownerOf, viewedName, mine, driverSelect, renderViewToday, loadDay: loadViewToday };
 })();
