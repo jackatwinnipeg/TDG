@@ -19,10 +19,10 @@
     const sel = days.find((d) => d.date === h.wPick) || days[0];
     const nDel = days.reduce((a, d) => a + d.deliveries.length, 0), lbs = days.reduce((a, d) => a + d.lbs, 0);
     const nf = H().activeFilterCount();
-    const who = App.canRecord() ? "" : App.viewing.viewedName();
+    const who = App.viewing.mine() ? "" : App.viewing.viewedName();
     const sub = h.loading ? "Loading…" : `${who ? `${esc(who)} · ` : ""}${plural(days.length, "work day", "work days")} · ${plural(nDel, "delivery", "deliveries")} · ${fmtN(lbs)} lbs · ${h.from} to ${h.to}`;
     const right = `
-      ${App.canRecord() ? "" : `<span class="w-picker">${App.viewing.driverSelect()}</span>`}
+      <span class="w-picker">${App.viewing.driverSelect()}</span>
       <label class="w-date-in"><span class="w-vh">From</span><input class="input num" type="date" id="date-from" value="${h.from}" aria-label="From"></label>
       <label class="w-date-in"><span class="w-vh">To</span><input class="input num" type="date" id="date-to" value="${h.to}" aria-label="To"></label>
       <button class="btn btn-outline" data-action="filters">${icon("filter", 16)} Filters${nf ? ` (${nf})` : ""}</button>

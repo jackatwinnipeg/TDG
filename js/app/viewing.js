@@ -19,21 +19,27 @@
     return s.people;
   }
 
-  // Whose days History shows: yourself, or the picked driver for Viewer and Manager.
+  // Whose days History shows: yourself, or the picked driver (Viewer and Manager always pick one).
   const mine = () => App.canRecord() && !S().viewOther;
   const ownerOf = () => (mine() ? S().session.userId : S().viewDriver);
   const viewedName = () => (mine() ? S().session.displayName : S().people?.find((p) => p.id === S().viewDriver)?.display_name || "");
 
+  // Driver, Supervisor and Admin may view everyone's records too (ROLES_PROPOSAL.md 3): they pick from
+  // themselves first, and another driver's days are read only (website History).
   function driverSelect() {
-    const list = S().people;
-    if (!list) { people().then(App.render, (e) => { S().peopleError = e.message; App.render(); }); return `<div class="empty">${esc(S().peopleError || "Loading drivers…")}</div>`; }
+    const s = S();
+    if (!s.people) { people().then(App.render, (e) => { s.peopleError = e.message; App.render(); }); return `<div class="empty">${esc(s.peopleError || "Loading drivers…")}</div>`; }
+    const me = s.session.userId;
+    const list = App.canRecord() ? [{ id: me, display_name: `You (${s.session.displayName || s.session.username})`, driver_number: s.session.driverNumber }].concat(s.people.filter((p) => p.id !== me)) : s.people;
     if (!list.length) return `<div class="empty">No drivers yet.</div>`;
+    const cur = ownerOf();
     return `<div class="field" style="margin-bottom:12px"><label class="label" for="viewDriver">Driver</label>
-      <select class="select" id="viewDriver">${list.map((p) => `<option value="${esc(p.id)}" ${S().viewDriver === p.id ? "selected" : ""}>${esc(p.display_name || p.driver_number)} · ${esc(p.driver_number)}</option>`).join("")}</select></div>`;
+      <select class="select" id="viewDriver">${list.map((p) => `<option value="${esc(p.id)}" ${cur === p.id ? "selected" : ""}>${esc(p.display_name || p.driver_number)} · ${esc(p.driver_number)}</option>`).join("")}</select></div>`;
   }
   App.onChange.viewDriver = (t) => {
     const s = S();
     s.viewDriver = t.value;
+    s.viewOther = t.value !== s.session.userId;
     device.set(`viewDriver:${s.session.userId}`, t.value);
     s.viewToday = null;
     if (s.hist) { s.hist.data = null; s.hist.selected.clear(); }

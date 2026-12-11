@@ -40,7 +40,7 @@
 
   // Reloads saved on this phone that are not on the server yet (decision 12).
   function waiting() {
-    if (!App.canRecord()) return 0;
+    if (!App.viewing.mine()) return 0;
     const r = rl();
     return App.outbox.items().filter((it) => it.kind === "record.insert" && it.payload?.row?.raw?.eventType === "reload"
       && it.payload.row.work_date >= r.from && it.payload.row.work_date <= r.to).length;
@@ -109,7 +109,7 @@
     if (!r) { openReloadLog(); return ""; }
     const back = `<button class="back" data-action="tab" data-screen="history">${icon("back", 20)} History</button>`;
     const head = `${back}<div class="page-h"><h1>Reload Log</h1><span class="sub">Receipt for the plant</span></div>
-      ${App.canRecord() ? "" : App.viewing.driverSelect()}
+      ${App.canRecord() && !App.web ? "" : App.viewing.driverSelect()}
       <div class="date-range" style="grid-template-columns:1fr 1fr">
         <div><span class="label">From</span>${H().dateField("rlFrom", r.from)}</div>
         <div><span class="label">To</span>${H().dateField("rlTo", r.to)}</div>
@@ -124,7 +124,7 @@
     return `${head}${warn}
       <div class="summary-line"><span>${r.data.length} reload${r.data.length === 1 ? "" : "s"} · ${list.length} plant${list.length === 1 ? "" : "s"}</span><span>One sheet per plant</span></div>
       ${list.length ? list.map((g) => groupCard(g, wait)).join("")
-        : `<div class="empty">No reloads from ${esc(r.from)} to ${esc(r.to)}.<p class="hint">Change the dates${App.canRecord() ? ", or add a Reload on the Today screen" : ""}.</p></div>`}`;
+        : `<div class="empty">No reloads from ${esc(r.from)} to ${esc(r.to)}.<p class="hint">Change the dates${App.viewing.mine() ? ", or add a Reload on the Today screen" : ""}.</p></div>`}`;
   }
 
   function onDate(key, input) {
