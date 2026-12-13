@@ -84,12 +84,14 @@
   }
   function readList(table) {
     if (!table.length) return { error: "The file has no rows." };
-    const head = table[0].map(columnOf);
+    // The heading row need not be the first: a sheet can start with empty or title rows.
+    const top = Math.max(0, table.findIndex((r) => { const h = r.map(columnOf); return h.includes("pos") && h.includes("addr"); }));
+    const head = table[top].map(columnOf);
     const at = {};
     for (const k of Object.keys(COLS)) at[k] = head.indexOf(k);
     if (at.pos < 0 || at.addr < 0) return { error: "This is not a delivery list: the Position and Address columns are missing." };
     const rows = [];
-    for (const r of table.slice(1)) {
+    for (const r of table.slice(top + 1)) {
       const get = (k) => (at[k] >= 0 ? String(r[at[k]] ?? "").trim() : "");
       const row = { pos: get("pos"), name: get("name"), addr: get("addr"), city: get("city"), prov: get("prov"), product: get("product"), rte: get("rte") };
       if (!row.pos && !row.addr) continue;
