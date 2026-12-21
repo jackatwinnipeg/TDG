@@ -654,10 +654,16 @@
     const editable = mayEdit(owner) && !draftLocked(owner, s);
     const pend = s.status === "pending";
     const c = s.acc ? findCustomer(s.acc) : null;
+    const list = dayStops(plan, s.date), first = list.filter((x) => x.status === "done").length + 1;
     const b = [];
     if (own && pend && s.date === today()) b.push(`<button class="btn btn-primary block lg" data-action="startStop" data-id="${esc(s.id)}" ${App.day.status() === "out" ? "disabled" : ""}>Start Delivery</button>`);
     if (own && pend) b.push(`<button class="btn btn-outline block" data-action="navigate" data-id="${esc(s.id)}">${icon("nav", 18)} Navigate</button>`);
     if (editable && pend) {
+      // Move to stop N (decision 82, website): N is the stop's number on the map and in the list.
+      if (App.web && s.date >= today() && list.length > first) b.push(`<div class="row"><label for="mtN">Move to</label>
+        <input class="input num" id="mtN" type="text" inputmode="numeric" data-num="int" autocomplete="off" maxlength="3" style="flex:0 0 72px" placeholder="${list.indexOf(s) + 1}" aria-describedby="mtHint">
+        <span>stop</span><button class="btn btn-sm btn-primary" data-action="doMoveTo">Save</button></div>
+        <p class="hint" id="mtHint" style="margin:0">Now stop ${list.indexOf(s) + 1}. Type ${first} to ${list.length}; the other stops keep their order.</p>`);
       b.push(own || draft
         ? `<button class="btn btn-outline block" data-action="moveDay" data-id="${esc(s.id)}" data-owner="${esc(owner)}">${icon("calendar", 18)} Move to another day</button>`
         : `<div class="grid2"><button class="btn btn-outline" data-action="moveDay" data-id="${esc(s.id)}" data-owner="${esc(owner)}">${icon("calendar", 18)} Another day</button>
@@ -668,7 +674,7 @@
     if (c && App.canAddCustomer() && owner !== "draft") b.push(`<button class="btn btn-sm btn-outline block" data-action="fixPos" data-id="${esc(c.id)}" data-stop="${esc(s.id)}" data-owner="${esc(owner)}">${icon("pin", 16)} Wrong position? Fix it</button>`);
     const when = s.status === "done" ? `<span class="chip ok">${icon("check", 12)} Delivered ${esc(s.doneAt || "")}</span>` : `<span class="chip">${s.date === today() ? "Today" : dayLabel(s.date)}</span>`;
     const whose = own ? "" : owner === "draft" ? (s.isNew ? " · New from this list" : " · Already planned") : draft ? "" : ` · ${esc(App.routeTeam.nameOf(owner))}'s route`;
-    const list = dayStops(plan, s.date), road = App.routePlanner?.cached([plan.start, ...list, plan.end].filter(Boolean));
+    const road = App.routePlanner?.cached([plan.start, ...list, plan.end].filter(Boolean));
     const approach = road?.approaches?.[list.indexOf(s)];
     const heading = Number.isFinite(approach?.bearing) ? ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"][Math.round(approach.bearing / 45) % 8] : null;
     App.openSheet({
@@ -677,6 +683,7 @@
         ${s.visits?.length ? s.visits.map((v) => `<p class="hint">Visited ${esc(v.t)} · nothing delivered${v.note ? `: ${esc(v.note)}` : ""}</p>`).join("") : ""}
         ${heading ? `<p class="hint">Planned road approach: travel ${heading}. ${approach.confirmed ? "Entrance confirmed." : "Entrance not confirmed; check access on arrival."} Google Maps may choose a different road.</p>` : ""}
         <div class="stack">${b.join("") || `<p class="muted small" style="margin:0">View only.</p>`}</div>`,
+      data: { id: s.id, owner },
     });
   }
 
@@ -1093,11 +1100,27 @@
   }
   async function drop(d) {
     const box = d.el.closest("[data-drop]");
-    const owner = d.owner, plan = planFor(owner), s = findStop(owner, d.id), from = s?.date, date = box?.dataset.drop;
+    const owner = d.owner, plan = planFor(owner), s = findStop(owner, d.id), date = box?.dataset.drop;
     if (!box || !s || s.status !== "pending") return App.render();
     // data-lock: a stop that stays in its place (already planned, in a list being reviewed) but counts for the order.
     const order = [...box.querySelectorAll("[data-drag], [data-lock]")].map((x) => findStop(owner, x.dataset.drag || x.dataset.lock)).filter(Boolean);
-    const was = pendingOn(plan, date);
+    return reorder(owner, plan, s, date, order);
+  }
+  // Move to stop N (decision 82): the number counts delivered stops too, as on the map.
+  function doMoveTo() {
+    const { id, owner } = S().sheet.data, plan = planFor(owner), s = findStop(owner, id);
+    if (!s || s.status !== "pending") return App.closeSheet(false);
+    const list = dayStops(plan, s.date), first = list.filter((x) => x.status === "done").length + 1;
+    const n = Number(document.getElementById("mtN")?.value || NaN);
+    if (!Number.isInteger(n) || n < first || n > list.length) return App.sheetErr(`Type a stop number from ${first} to ${list.length}.`);
+    App.closeSheet(false);
+    const order = pendingOn(plan, s.date).filter((x) => x !== s);
+    order.splice(n - first, 0, s);
+    return reorder(owner, plan, s, s.date, order);
+  }
+  // s goes to date, whose undelivered stops take this order; saved at once, except while Change order is on.
+  async function reorder(owner, plan, s, date, order) {
+    const from = s.date, was = pendingOn(plan, date);
     if (date === from && order.length === was.length && order.every((x, i) => x === was[i])) return App.render();
     ensureDate(plan, date);
     s.date = date;
@@ -1138,6 +1161,7 @@
   document.addEventListener("touchmove", (e) => { if (drag?.on) e.preventDefault(); }, { passive: false });
   document.addEventListener("contextmenu", (e) => { if (drag) e.preventDefault(); });
   document.addEventListener("click", (e) => { if (swallow) { swallow = false; e.stopPropagation(); e.preventDefault(); } }, true);
+  document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.id === "mtN") doMoveTo(); });
 
   /* ---------------- Add stop to next week (decisions 75-81) ---------------- */
   // A customer from Customers on a day of next week (Mon-Fri), where it adds the least driving; the other
@@ -1515,6 +1539,7 @@
     deleteStops,
     replan,
     editOrder: toggleEditOrder,
+    doMoveTo,
     moveUp: (d) => moveOrder(d, -1),
     moveDown: (d) => moveOrder(d, 1),
     emergency: (d) => openEmergency(d.owner || "me"),
